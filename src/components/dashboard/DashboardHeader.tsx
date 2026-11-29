@@ -23,9 +23,10 @@ import { openDirectSupportChat } from '@/components/support/DirectSupportChat';
 interface HeaderProps {
   userName: string;
   onMenuClick: () => void;
+  onSearchClick?: () => void;
 }
 
-export const DashboardHeader = ({ userName, onMenuClick }: HeaderProps) => {
+export const DashboardHeader = ({ userName, onMenuClick, onSearchClick }: HeaderProps) => {
   const { language, setLanguage, dir } = useLanguage();
   const { role, profile, signOut } = useAuth();
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useRealNotifications();
@@ -98,14 +99,30 @@ export const DashboardHeader = ({ userName, onMenuClick }: HeaderProps) => {
             <Menu className="w-5 h-5" />
           </Button>
           
-          <div className="hidden md:flex items-center gap-2 bg-white/10 hover:bg-white/15 rounded-xl px-4 py-2.5 w-72 transition-all duration-200 border border-white/10 focus-within:border-primary/40 focus-within:bg-white/15">
-            <Search className="w-4 h-4 text-white/60" />
-            <Input
-              type="text"
-              placeholder={language === 'ar' ? 'بحث...' : 'Search...'}
-              className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-sm text-white placeholder:text-white/40"
-            />
-          </div>
+          {onSearchClick ? (
+            <button
+              type="button"
+              onClick={onSearchClick}
+              className="flex items-center gap-2 bg-white/10 hover:bg-white/15 rounded-xl px-3.5 py-2 sm:w-80 transition-all duration-200 border border-white/15 hover:border-primary/50 text-start"
+            >
+              <Search className="w-4 h-4 text-white/70 shrink-0" />
+              <span className="text-sm text-white/60 flex-1 truncate">
+                {language === 'ar' ? 'انتقال سريع لأي قسم أو أداة...' : 'Quick jump to any tool...'}
+              </span>
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded bg-white/10 text-white/80 border border-white/15">
+                ⌘K
+              </kbd>
+            </button>
+          ) : (
+            <div className="hidden md:flex items-center gap-2 bg-white/10 hover:bg-white/15 rounded-xl px-4 py-2.5 w-72 transition-all duration-200 border border-white/10 focus-within:border-primary/40 focus-within:bg-white/15">
+              <Search className="w-4 h-4 text-white/60" />
+              <Input
+                type="text"
+                placeholder={language === 'ar' ? 'بحث...' : 'Search...'}
+                className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-sm text-white placeholder:text-white/40"
+              />
+            </div>
+          )}
         </div>
 
         {/* Right Actions */}

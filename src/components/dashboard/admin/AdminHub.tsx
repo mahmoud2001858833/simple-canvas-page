@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -9,55 +9,38 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   AlertTriangle,
-  Users,
-  BookOpenCheck,
-  FileText,
-  Wallet,
-  MessageSquare,
-  CreditCard,
-  ShieldAlert,
   ArrowLeft,
   ArrowRight,
-  Eye,
-  Bot,
-  Building2,
-  School,
-  GraduationCap,
-  TrendingUp,
-  Percent,
-  Search,
+  BookOpenCheck,
   CheckCircle2,
-  Send,
-  Ticket,
-  CalendarClock,
-  RotateCcw,
-  UserCog,
-  Workflow,
-  Video,
-  Activity,
-  ShieldCheck,
-  Settings,
-  Sparkles,
-  Landmark,
-  UserCheck,
+  CreditCard,
+  FileText,
   HelpCircle,
-  BrainCircuit,
-  Headphones,
-  Package,
+  Landmark,
+  LayoutGrid,
+  MessageSquare,
+  Search,
+  ShieldAlert,
+  Star,
+  Wallet,
+  X,
 } from 'lucide-react';
+import {
+  ADMIN_DEPARTMENTS,
+  ADMIN_DEPARTMENT_MAP,
+  ADMIN_TOOL_MAP,
+  ADMIN_TOOLS,
+  AdminDepartmentId,
+  AdminTabId,
+  getPinnedAdminTabs,
+  getToolsByDepartment,
+  searchAdminTools,
+  togglePinnedAdminTab,
+} from '@/lib/adminNavigation';
+import { toast } from 'sonner';
 
 interface AdminHubProps {
   onNavigate: (tab: string) => void;
-}
-
-interface HubItem {
-  id: string;
-  title: string;
-  description: string;
-  category: 'teachers' | 'academic' | 'students' | 'finance' | 'ai' | 'security';
-  icon: any;
-  badge?: string | number;
-  highlight?: boolean;
 }
 
 export const AdminHub = ({ onNavigate }: AdminHubProps) => {
@@ -66,7 +49,15 @@ export const AdminHub = ({ onNavigate }: AdminHubProps) => {
   const Arrow = isRTL ? ArrowLeft : ArrowRight;
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedDepartment, setSelectedDepartment] = useState<AdminDepartmentId | 'all' | null>(null);
+  const [pinnedTabs, setPinnedTabs] = useState<AdminTabId[]>(() => getPinnedAdminTabs());
+  const explorerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const sync = () => setPinnedTabs(getPinnedAdminTabs());
+    window.addEventListener('admin-pinned-changed', sync);
+    return () => window.removeEventListener('admin-pinned-changed', sync);
+  }, []);
 
   // Fetch real-time attention alerts across all platform vectors
   const { data: alerts } = useQuery({
@@ -117,348 +108,14 @@ export const AdminHub = ({ onNavigate }: AdminHubProps) => {
     refetchInterval: 15000,
   });
 
-  const categories = [
-    { id: 'all', label: isRTL ? 'جميع الأقسام' : 'All Sections' },
-    { id: 'teachers', label: isRTL ? 'هيئة التدريس والمعلمون' : 'Faculty & Teachers' },
-    { id: 'academic', label: isRTL ? 'المقررات والأكاديميا' : 'Academic & Curricula' },
-    { id: 'students', label: isRTL ? 'الطلاب والفرص البيعية' : 'Students & Leads' },
-    { id: 'finance', label: isRTL ? 'المالية والمحاسبة' : 'Financials & Ledger' },
-    { id: 'ai', label: isRTL ? 'منظومة الذكاء الاصطناعي' : 'AI Command & Automation' },
-    { id: 'security', label: isRTL ? 'الأمان، الاعتماد والإدارة' : 'Security & Governance' },
-  ];
+  const getToolAlertCount = (alertKey?: string): number => {
+    if (!alertKey || !alerts) return 0;
+    return (alerts as Record<string, number>)[alertKey] || 0;
+  };
 
-  const hubItems: HubItem[] = [
-    // 1. Faculty & Teachers
-    {
-      id: 'comprehensive-users',
-      title: isRTL ? 'دليل المستخدمين الشامل 👥' : 'Comprehensive Users Hub',
-      description: isRTL ? 'عرض شامل لكافة المعلمين والطلاب مع الشهادات، المقررات، تعيين المهام والمحادثات المباشرة.' : '360° user directory for teachers and students with certificates, task assignment, and live direct chat.',
-      category: 'teachers',
-      icon: Users,
-      highlight: true,
-    },
-    {
-      id: 'teachers-onboarding',
-      title: isRTL ? 'انضمام المعلمين والمصادر' : 'Teachers Onboarding',
-      description: isRTL ? 'متابعة مراحل تسجيل المعلمين، توثيق الحسابات البنكية، ومعاينة العقود ونماذج العمل.' : 'Track onboarding pipeline, verify bank accounts, inspect contracts.',
-      category: 'teachers',
-      icon: UserCheck,
-      highlight: true,
-    },
-    {
-      id: 'payout-negotiations',
-      title: isRTL ? 'غرفة مفاوضات الأرباح' : 'Payout Negotiations Room',
-      description: isRTL ? 'إدارة عروض المقايضة المالية (نسبة / مقطوع / هجين)، ومراجعة عروض المعلمين وملاحظاتهم.' : 'Negotiate profit sharing and fixed compensations with teachers.',
-      category: 'teachers',
-      icon: Landmark,
-      badge: alerts?.pendingNegotiations ? `${alerts.pendingNegotiations} مفاوضة` : undefined,
-      highlight: true,
-    },
-    {
-      id: 'instructor-payouts',
-      title: isRTL ? 'مستحقات وأرباح المعلمين' : 'Instructor Dues & Payouts',
-      description: isRTL ? 'تدقيق مستحقات المعلمين مع بيانات الآيبان البنكي (SA) والتحويل الفوري.' : 'Audit teacher dues, copy verified IBANs, and settle payouts.',
-      category: 'teachers',
-      icon: Wallet,
-    },
-    {
-      id: 'instructor-settings',
-      title: isRTL ? 'سياسات وإعدادات المعلمين' : 'Instructor Policies & Settings',
-      description: isRTL ? 'تحديد نسب العمولة الافتراضية، شروط الانضمام، وسياسات الدفع.' : 'Configure default commission rates and onboarding policies.',
-      category: 'teachers',
-      icon: Percent,
-    },
-    {
-      id: 'instructor-specialties',
-      title: isRTL ? 'تخصصات الكادر التعليمي' : 'Instructor Specialties',
-      description: isRTL ? 'إدارة التخصصات الأكاديمية والدرجات العلمية المصنفة للكادر.' : 'Manage approved academic specialties and professor ranks.',
-      category: 'teachers',
-      icon: UserCog,
-    },
-    {
-      id: 'instructor-detail',
-      title: isRTL ? 'الملف الأكاديمي للمعلم' : 'Instructor Deep Profile',
-      description: isRTL ? 'استعراض شامل لملف المعلم، مقرراته النشطة، أرباحه، وتقييمات الطلاب.' : 'In-depth profile of courses, students, and financial performance.',
-      category: 'teachers',
-      icon: Users,
-    },
-
-    // 2. Academic & Curricula
-    {
-      id: 'courses',
-      title: isRTL ? 'إدارة المقررات الدراسية' : 'Course Management',
-      description: isRTL ? 'إدارة محتوى المقررات، الفصول، الفيديوهات والملفات المرفقة.' : 'Manage courses, chapters, lesson videos, and attachments.',
-      category: 'academic',
-      icon: BookOpenCheck,
-    },
-    {
-      id: 'course-approvals',
-      title: isRTL ? 'اعتماد الدورات الجديدة' : 'Course Approvals',
-      description: isRTL ? 'مراجعة طلبات نشر وتحديث الدورات المقدمة من المعلمين.' : 'Review and approve new courses submitted by instructors.',
-      category: 'academic',
-      icon: CheckCircle2,
-      badge: alerts?.approvals ? `${alerts.approvals} بانتظار الاعتماد` : undefined,
-      highlight: alerts?.approvals ? true : false,
-    },
-    {
-      id: 'bundles',
-      title: isRTL ? 'إدارة البكجات والحزم الدراسية' : 'Course Bundles & Packages',
-      description: isRTL ? 'تجميع المقررات في باقات مخفضة وتحديد الأسعار وضبط قواعد باقات الطلاب المخصصة.' : 'Create curated course bundles, set special bundle prices and custom bundle discount rules.',
-      category: 'academic',
-      icon: Package,
-      highlight: true,
-    },
-    {
-      id: 'requests',
-      title: isRTL ? 'طلبات الدورات المخصصة' : 'Custom Course Requests',
-      description: isRTL ? 'مراجعة طلبات الطلاب للمقررات غير المتاحة وإحالتها للمدرس المناسب.' : 'Review student requests and assign to capable teachers.',
-      category: 'academic',
-      icon: FileText,
-      badge: alerts?.requests ? `${alerts.requests} معلق` : undefined,
-    },
-    {
-      id: 'universities',
-      title: isRTL ? 'الجهات والجامعات' : 'Universities & Entities',
-      description: isRTL ? 'إدارة الجامعات والمؤسسات التعليمية المعتمدة في النظام.' : 'Manage registered Saudi universities and partner institutions.',
-      category: 'academic',
-      icon: Building2,
-    },
-    {
-      id: 'colleges',
-      title: isRTL ? 'الكليات الأكاديمية' : 'Academic Colleges',
-      description: isRTL ? 'إدارة الكليات التابعة لكل جامعة وتوزيع الأقسام.' : 'Manage colleges linked to registered institutions.',
-      category: 'academic',
-      icon: School,
-    },
-    {
-      id: 'majors',
-      title: isRTL ? 'التخصصات الدراسية' : 'Academic Majors',
-      description: isRTL ? 'إدارة التخصصات الأكاديمية وربطها بالكليات والمقررات.' : 'Manage majors, degree plans, and course requirements.',
-      category: 'academic',
-      icon: GraduationCap,
-    },
-    {
-      id: 'terms',
-      title: isRTL ? 'الفصول والشروط الأكاديمية' : 'Academic Terms & Policies',
-      description: isRTL ? 'تحديد الفصول الدراسية وسياسات التسجيل والتقويم الجامعي.' : 'Manage semester calendars and academic terms.',
-      category: 'academic',
-      icon: CalendarClock,
-    },
-    {
-      id: 'video-analytics',
-      title: isRTL ? 'تحليلات واستهلاك الفيديو' : 'Video Analytics & Storage',
-      description: isRTL ? 'إحصاءات مشاهدة الدروس، استهلاك سعة البث، ومعدلات الاحتفاظ.' : 'Video watch duration, bandwidth, and student retention.',
-      category: 'academic',
-      icon: Video,
-    },
-
-    // 3. Students & Leads
-    {
-      id: 'users',
-      title: isRTL ? 'إدارة المستخدمين والحسابات' : 'User Accounts Management',
-      description: isRTL ? 'التحكم بجميع الحسابات، ترقية الأدوار، الحظر، وتعديل الصلاحيات.' : 'Full control over accounts, roles, access permissions, and bans.',
-      category: 'students',
-      icon: Users,
-    },
-    {
-      id: 'preview-students',
-      title: isRTL ? 'طلاب المعاينة والفرص البيعية' : 'Preview Students (Hot Leads)',
-      description: isRTL ? 'سجل الطلاب الذين شاهدوا المحتوى المجاني مع بيانات الاتصال ونسب التحويل.' : 'Students who watched preview videos with contact info and funnel metrics.',
-      category: 'students',
-      icon: Eye,
-      highlight: true,
-    },
-    {
-      id: 'user-insights',
-      title: isRTL ? 'رؤى وتحليلات المستخدمين' : 'User Behavior Insights',
-      description: isRTL ? 'تحليل معدلات النشاط، أوقات الذروة، وسلوك التفاعل مع المنصة.' : 'Engagement insights, peak hours, and cohort activity.',
-      category: 'students',
-      icon: UserCheck,
-    },
-    {
-      id: 'students-by-major',
-      title: isRTL ? 'توزيع الطلاب حسب التخصص' : 'Students Distribution by Major',
-      description: isRTL ? 'خريطة انتشار وتوزيع الطلاب على الكليات والتخصصات المختلفة.' : 'Geographic and departmental distribution of enrolled students.',
-      category: 'students',
-      icon: GraduationCap,
-    },
-    {
-      id: 'student-detail',
-      title: isRTL ? 'السجل التفصيلي للطالب' : 'Student Deep Profile',
-      description: isRTL ? 'سجل شامل لتسجيلات الطالب، مدفوعاته، واجباته، وشهاداته.' : 'Full student transcript, payments, assignments, and certificates.',
-      category: 'students',
-      icon: GraduationCap,
-    },
-
-    // 4. Financials & Ledger
-    {
-      id: 'financial-dashboard',
-      title: isRTL ? 'اللوحة المالية الشاملة' : 'Financial Executive Dashboard',
-      description: isRTL ? 'ملخص الإيرادات، المصروفات، هوامش الربح، والمؤشرات المالية الكلية.' : 'Total revenue, operating expenses, profit margins, and net ROI.',
-      category: 'finance',
-      icon: Wallet,
-      highlight: true,
-    },
-    {
-      id: 'accounting',
-      title: isRTL ? 'دفتر الأستاذ والمحاسبة' : 'Accounting Ledger',
-      description: isRTL ? 'سجل محاسبي تفصيلي مزدوج القيد لجميع الحركات المالية والقيود.' : 'Detailed general ledger of all platform credit/debit entries.',
-      category: 'finance',
-      icon: FileText,
-    },
-    {
-      id: 'payments',
-      title: isRTL ? 'سجل المدفوعات والعمليات' : 'Payments & Invoices Log',
-      description: isRTL ? 'متابعة جميع عمليات الدفع الناجحة، المعلقة، والفواتير الضريبية.' : 'Log of all successful and pending customer transactions.',
-      category: 'finance',
-      icon: CreditCard,
-    },
-    {
-      id: 'live-payments',
-      title: isRTL ? 'إشعارات الدفع المباشرة' : 'Live Payment Alerts Stream',
-      description: isRTL ? 'بث فوري لعمليات الدفع والاشتراكات الجديدة لحظة بلحظة.' : 'Real-time telemetry of transactions as they happen.',
-      category: 'finance',
-      icon: Activity,
-    },
-    {
-      id: 'abandoned-payments',
-      title: isRTL ? 'المدفوعات المهجورة (+24 س)' : 'Abandoned Carts (24h+)',
-      description: isRTL ? 'الطلبات التي لم تكتمل مع أدوات إرسال التذكيرات وحث الدفع.' : 'Unfinished checkout sessions with recovery triggers.',
-      category: 'finance',
-      icon: AlertTriangle,
-      badge: alerts?.abandoned ? `${alerts.abandoned} مهجورة` : undefined,
-    },
-    {
-      id: 'payment-methods',
-      title: isRTL ? 'بوابات وطرق الدفع' : 'Payment Methods & Gateways',
-      description: isRTL ? 'تخصيص طرق الدفع المتاحة (مدى، فيزا، ماستركارد، آبل باي) لكل مقرر.' : 'Configure supported payment gateways per course or global.',
-      category: 'finance',
-      icon: CreditCard,
-    },
-    {
-      id: 'monthly-installments',
-      title: isRTL ? 'تقسيط الأقساط الشهرية' : 'Installments Management (Tabby/Tamara)',
-      description: isRTL ? 'إدارة برامج التقسيط وربط خدمات الدفع بالآجل والتمويل الطلابي.' : 'Manage split-payment installment plans and loan partners.',
-      category: 'finance',
-      icon: CalendarClock,
-    },
-    {
-      id: 'withdrawals',
-      title: isRTL ? 'طلبات سحب الأرباح' : 'Instructor Withdrawals',
-      description: isRTL ? 'مراجعة واعتماد طلبات تحويل الأرباح لحسابات المعلمين.' : 'Review and disburse teacher payout withdrawal requests.',
-      category: 'finance',
-      icon: Send,
-      badge: alerts?.withdrawals ? `${alerts.withdrawals} معلق` : undefined,
-      highlight: alerts?.withdrawals ? true : false,
-    },
-    {
-      id: 'student-refunds',
-      title: isRTL ? 'مستحقات الطلاب المنسحبين' : 'Student Refunds & Reversals',
-      description: isRTL ? 'معالجة طلبات الاسترجاع وفق سياسة الإلغاء والضوابط المعتمدة.' : 'Process course cancellation refunds and ledger reconciliations.',
-      category: 'finance',
-      icon: RotateCcw,
-    },
-    {
-      id: 'coupons',
-      title: isRTL ? 'كوبونات وقسائم الخصم' : 'Coupons & Promo Codes',
-      description: isRTL ? 'إنشاء وتتبع حملات الخصم، وتحديد نسب الاستخدام وحدود التفعيل.' : 'Generate discount codes, set campaign limits and track redemption.',
-      category: 'finance',
-      icon: Ticket,
-    },
-
-    // 5. AI Command & Neural Automation
-    {
-      id: 'ai-control',
-      title: isRTL ? 'مركز التحكم بالذكاء الاصطناعي 🤖' : 'AI Control Center & Prompts',
-      description: isRTL ? 'إدارة المستشار التنفيذي العام، تدريب النماذج، وضبط قواعد التفاعل.' : 'Master AI Executive, prompt engineering, and agent instructions.',
-      category: 'ai',
-      icon: Bot,
-      highlight: true,
-    },
-    {
-      id: 'mega-ai-ops',
-      title: isRTL ? 'غرفة العمليات والرادار العصبي' : 'Mega AI Operations Hub',
-      description: isRTL ? 'رصد أداء الـ 6 وكلاء الأذكياء، سرعة الاستجابة، ورادار الطوارئ والأمان.' : 'Real-time telemetry of the 6 autonomous agents and risk radar.',
-      category: 'ai',
-      icon: BrainCircuit,
-      highlight: true,
-    },
-
-    // 6. Security, Compliance & Governance
-    {
-      id: 'nelc',
-      title: isRTL ? 'الاعتماد والتكامل مع NELC' : 'NELC National Accreditation',
-      description: isRTL ? 'التحقق من الامتثال لمعايير المركز الوطني للتعليم الإلكتروني.' : 'National e-learning center compliance and audit trails.',
-      category: 'security',
-      icon: ShieldCheck,
-    },
-    {
-      id: 'capture-attempts',
-      title: isRTL ? 'محاولات تصوير الشاشة' : 'DRM & Screen Capture Attempts',
-      description: isRTL ? 'سجل المحاولات المرصودة لتسجيل الفيديو المحمي لاتخاذ إجراءات الحظر.' : 'Detect unauthorized video capture attempts and enforce DRM.',
-      category: 'security',
-      icon: ShieldAlert,
-      badge: alerts?.captures ? `${alerts.captures} محاولة` : undefined,
-    },
-    {
-      id: 'support',
-      title: isRTL ? 'محادثات الدعم الفني' : 'Live Support Chats',
-      description: isRTL ? 'الرد الفوري على استفسارات الطلاب وحل المشكلات التشغيلية.' : 'Resolve student technical support inquiries and direct chats.',
-      category: 'security',
-      icon: Headphones,
-      badge: alerts?.support ? `${alerts.support} مفتوح` : undefined,
-      highlight: alerts?.support ? true : false,
-    },
-    {
-      id: 'reports',
-      title: isRTL ? 'التقارير التحليلية المتقدمة' : 'Comprehensive Analytics Reports',
-      description: isRTL ? 'تقارير دورية شاملة للمبيعات، الطلاب، المقررات، وقابلة للتصدير Excel/PDF.' : 'Generate exportable reports across all platform verticals.',
-      category: 'security',
-      icon: TrendingUp,
-    },
-    {
-      id: 'notifications',
-      title: isRTL ? 'الإشعارات والتعميمات' : 'Broadcast & Notifications',
-      description: isRTL ? 'إرسال تنبيهات جماعية مخصصة للطلاب أو المعلمين عبر التطبيق والبريد.' : 'Dispatch platform-wide alerts and push notifications.',
-      category: 'security',
-      icon: MessageSquare,
-    },
-    {
-      id: 'logs',
-      title: isRTL ? 'سجلات النظام والأمان' : 'System & Security Logs',
-      description: isRTL ? 'سجل كامل للأحداث الإدارية، تسجيل الدخول، والتغييرات الحساسة.' : 'Immutable audit log of all administrative actions and security events.',
-      category: 'security',
-      icon: FileText,
-    },
-    {
-      id: 'workflow',
-      title: isRTL ? 'سير العمليات والإنتاج' : 'Workflow & Production Pipeline',
-      description: isRTL ? 'تنسيق المهام بين السكرتارية، فرق الإنتاج، ومراجعي المقررات.' : 'Coordination board between administrative staff and course producers.',
-      category: 'security',
-      icon: Workflow,
-    },
-    {
-      id: 'general',
-      title: isRTL ? 'الإعدادات العامة للمنصة' : 'General Platform Settings',
-      description: isRTL ? 'إعدادات الهوية البصرية، بيانات التواصل، بوابات الرسائل، والسياسات.' : 'Brand identity, SMTP mail settings, and global parameters.',
-      category: 'security',
-      icon: Settings,
-    },
-  ];
-
-  // Filtering
-  const filteredItems = useMemo(() => {
-    return hubItems.filter((item) => {
-      const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
-      const q = searchQuery.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch;
-    });
-  }, [selectedCategory, searchQuery, isRTL]);
+  const getDepartmentAlertCount = (deptId: AdminDepartmentId): number => {
+    return getToolsByDepartment(deptId).reduce((sum, t) => sum + getToolAlertCount(t.alertKey), 0);
+  };
 
   const alertCards = [
     {
@@ -466,235 +123,581 @@ export const AdminHub = ({ onNavigate }: AdminHubProps) => {
       icon: BookOpenCheck,
       count: alerts?.approvals || 0,
       label: isRTL ? 'دورات بانتظار الاعتماد' : 'Courses awaiting approval',
-      tone: 'border-amber-400/40 bg-amber-500/10 text-amber-900',
+      tone: 'border-amber-400/50 bg-amber-500/10 text-amber-900 dark:text-amber-200',
     },
     {
       id: 'payout-negotiations',
       icon: Landmark,
       count: alerts?.pendingNegotiations || 0,
       label: isRTL ? 'مفاوضات أرباح معلمين نشطة' : 'Active payout negotiations',
-      tone: 'border-purple-400/40 bg-purple-500/10 text-purple-900',
+      tone: 'border-purple-400/50 bg-purple-500/10 text-purple-900 dark:text-purple-200',
     },
     {
       id: 'requests',
       icon: FileText,
       count: alerts?.requests || 0,
       label: isRTL ? 'طلبات دورات مخصصة معلقة' : 'Pending custom requests',
-      tone: 'border-blue-400/40 bg-blue-500/10 text-blue-900',
+      tone: 'border-blue-400/50 bg-blue-500/10 text-blue-900 dark:text-blue-200',
     },
     {
       id: 'withdrawals',
       icon: Wallet,
       count: alerts?.withdrawals || 0,
-      label: isRTL ? 'طلبات سحب أرباح معلقة' : 'Withdrawal requests pending',
-      tone: 'border-emerald-400/40 bg-emerald-500/10 text-emerald-900',
+      label: isRTL ? 'طلبات سحب أرباح معلقة' : 'Pending withdrawals',
+      tone: 'border-emerald-400/50 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200',
     },
     {
       id: 'support',
       icon: MessageSquare,
       count: alerts?.support || 0,
       label: isRTL ? 'محادثات دعم فني مفتوحة' : 'Open support chats',
-      tone: 'border-teal-400/40 bg-teal-500/10 text-teal-900',
+      tone: 'border-teal-400/50 bg-teal-500/10 text-teal-900 dark:text-teal-200',
     },
     {
       id: 'abandoned-payments',
       icon: CreditCard,
       count: alerts?.abandoned || 0,
       label: isRTL ? 'مدفوعات مهجورة (+24 ساعة)' : 'Abandoned payments (24h+)',
-      tone: 'border-rose-400/40 bg-rose-500/10 text-rose-900',
+      tone: 'border-rose-400/50 bg-rose-500/10 text-rose-900 dark:text-rose-200',
     },
     {
       id: 'capture-attempts',
       icon: ShieldAlert,
       count: alerts?.captures || 0,
       label: isRTL ? 'محاولات تصوير شاشة مرصودة' : 'Screen capture attempts (24h)',
-      tone: 'border-red-400/40 bg-red-500/10 text-red-900',
+      tone: 'border-red-400/50 bg-red-500/10 text-red-900 dark:text-red-200',
     },
   ];
 
   const activeAlerts = alertCards.filter((a) => a.count > 0);
 
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    return searchAdminTools(searchQuery);
+  }, [searchQuery]);
+
+  const pinnedTools = useMemo(
+    () => pinnedTabs.map((id) => ADMIN_TOOL_MAP[id]).filter(Boolean),
+    [pinnedTabs]
+  );
+
+  const explorerTools = useMemo(() => {
+    if (selectedDepartment === 'all') {
+      return ADMIN_TOOLS.filter((t) => t.id !== 'overview');
+    }
+    if (selectedDepartment) {
+      return getToolsByDepartment(selectedDepartment);
+    }
+    return [];
+  }, [selectedDepartment]);
+
+  const openDepartment = (dept: AdminDepartmentId | 'all') => {
+    setSelectedDepartment(dept);
+    setTimeout(() => {
+      explorerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleTogglePin = (e: React.MouseEvent, tabId: AdminTabId) => {
+    e.stopPropagation();
+    const next = togglePinnedAdminTab(tabId);
+    setPinnedTabs(next);
+    const tool = ADMIN_TOOL_MAP[tabId];
+    if (tool) {
+      toast.success(
+        next.includes(tabId)
+          ? isRTL
+            ? `تم تثبيت «${tool.label.ar}» في الوصول السريع`
+            : `Pinned "${tool.label.en}"`
+          : isRTL
+            ? `تمت إزالة «${tool.label.ar}» من الوصول السريع`
+            : `Unpinned "${tool.label.en}"`
+      );
+    }
+  };
+
   return (
-    <div className="space-y-8" dir={dir}>
-      {/* Top Live KPI Statistics */}
-      <AdminStats />
-
-      {/* Emergency Platform Risk Banner if active */}
-      {activeRisk && (
-        <Card className="border-2 border-destructive bg-destructive/10 shadow-lg">
-          <CardContent className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-destructive text-white animate-pulse">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-destructive">
-                  {isRTL ? 'حالة طوارئ معلنة على مستوى المنصة' : 'Platform Emergency Alert Active'}
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  {activeRisk.description || activeRisk.title || (isRTL ? 'يرجى مراجعة الرادار الذكي فوراً.' : 'Action required.')}
-                </p>
-              </div>
-            </div>
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={() => onNavigate('mega-ai-ops')}
-              className="gap-2 shadow-sm shrink-0"
-            >
-              <span>{isRTL ? 'فتح غرفة العمليات' : 'Open Ops Room'}</span>
-              <Arrow className="w-4 h-4" />
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Needs Attention Now Section */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="w-5 h-5 text-amber-500" />
-          <h2 className="text-lg font-bold text-foreground">
-            {isRTL ? 'يحتاج انتباهك وإجراءاتك الفورية' : 'Needs Your Attention Now'}
-          </h2>
-          {activeAlerts.length > 0 && (
-            <Badge variant="secondary" className="bg-amber-100 text-amber-800 font-bold border-amber-300">
-              {activeAlerts.length}
-            </Badge>
-          )}
-        </div>
-
-        {activeAlerts.length === 0 ? (
-          <Card className="p-5 text-sm text-muted-foreground bg-muted/20 border-emerald-500/20">
-            <div className="flex items-center gap-3 text-emerald-700 font-medium">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-              <span>
-                {isRTL
-                  ? 'لا توجد مهام معلقة أو إجراءات عاجلة الآن. المنظومة تعمل بأعلى درجات الكفاءة.'
-                  : 'No urgent pending actions right now. All platform metrics are healthy.'}
-              </span>
-            </div>
-          </Card>
-        ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-            {activeAlerts.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => onNavigate(a.id)}
-                className={`text-start rounded-xl border p-4 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${a.tone}`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <a.icon className="w-5 h-5" />
-                  <span className="text-2xl font-extrabold">{a.count}</span>
-                </div>
-                <div className="text-xs font-bold leading-tight">{a.label}</div>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Royal 38-Command Directory Header & Search */}
-      <section className="space-y-4">
+    <div className="space-y-7" dir={dir}>
+      {/* Instant Search Strip at Top */}
+      <div className="rounded-2xl border border-primary/20 bg-gradient-to-l from-primary/5 via-card to-card p-4 sm:p-5 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-xl font-bold text-foreground">
-              {isRTL ? 'الدليل القيادي الشامل لمنصة جسوركم (38 محوراً)' : 'Master Executive Directory (38 Sections)'}
+            <h2 className="text-lg sm:text-xl font-extrabold text-foreground">
+              {isRTL ? 'مركز إدارة منصة جسوركم' : 'Josoorcom Admin Command Center'}
             </h2>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs sm:text-sm text-muted-foreground">
               {isRTL
-                ? 'لوحة الإشراف المتكاملة للتحكم في الكادر التعليمي، المقررات، الفرص البيعية، والمالية المؤتمتة'
-                : 'Centralized access to all educational, administrative, and AI operations'}
+                ? 'تم تنظيم جميع الأدوات في 6 أقسام واضحة — أو اكتب اسم أي أداة للوصول إليها فوراً.'
+                : 'All 43 admin tools organized cleanly into 6 departments — or search to jump instantly.'}
             </p>
           </div>
 
-          {/* Search Box */}
-          <div className="relative w-full md:w-80">
-            <Search className="w-4 h-4 absolute top-3 start-3 text-muted-foreground" />
+          <div className="relative w-full md:w-96 shrink-0">
+            <Search className="w-4 h-4 absolute top-3.5 start-3.5 text-primary" />
             <Input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isRTL ? 'ابحث عن أي قسم أو أداة...' : 'Search tools, sections...'}
-              className="ps-9 h-10 text-sm bg-card border-primary/20 focus-visible:ring-primary"
+              placeholder={
+                isRTL
+                  ? 'ابحث عن أي أداة (مثال: كوبون، آيبان، دورات، دعم...)'
+                  : 'Search any tool (e.g., coupons, IBAN, courses...)'
+              }
+              className="ps-10 pe-9 h-11 rounded-xl bg-background border-primary/25 focus-visible:ring-primary text-sm shadow-xs"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute top-3 end-3 p-0.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+                aria-label="clear search"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Category Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-          {categories.map((cat) => {
-            const isActive = selectedCategory === cat.id;
-            return (
-              <Button
-                key={cat.id}
-                variant={isActive ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`rounded-xl text-xs font-semibold shrink-0 transition-all ${
-                  isActive
-                    ? 'bg-primary text-primary-foreground shadow-sm'
-                    : 'bg-card hover:bg-muted/50 border-border text-muted-foreground'
-                }`}
-              >
-                {cat.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        {/* Directory Grid */}
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filteredItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Card
-                key={item.id}
-                onClick={() => onNavigate(item.id)}
-                className={`group cursor-pointer border rounded-xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-primary/40 bg-card ${
-                  item.highlight ? 'ring-1 ring-[#D4AF37]/30 bg-amber-500/2' : ''
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3 mb-2.5">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
-                    item.highlight
-                      ? 'bg-[#D4AF37]/15 text-[#B89020] group-hover:bg-primary group-hover:text-white'
-                      : 'bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground'
-                  }`}>
-                    <Icon className="w-5 h-5" />
-                  </div>
-
-                  {item.badge && (
-                    <Badge variant="secondary" className="text-xs bg-primary/10 text-primary border-primary/20 font-bold">
-                      {item.badge}
-                    </Badge>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
-                      {item.title}
-                    </h3>
-                    <Arrow className="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
-                    {item.description}
-                  </p>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-
-        {filteredItems.length === 0 && (
-          <div className="text-center py-12 border rounded-2xl bg-muted/10">
-            <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto mb-3 opacity-40" />
-            <p className="text-sm font-semibold text-muted-foreground">
-              {isRTL ? 'لم يتم العثور على أي قسم يطابق بحثك' : 'No sections matched your search'}
-            </p>
+        {/* Immediate Live Search Results right under the search bar */}
+        {searchQuery.trim() && (
+          <div className="mt-4 pt-4 border-t border-border/60">
+            {searchResults.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground">
+                <HelpCircle className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                <p className="text-sm font-semibold">
+                  {isRTL ? 'لا توجد أداة مطابقة لبحثك' : 'No matching tools found'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {searchResults.map((tool) => {
+                  const Icon = tool.icon;
+                  const dept = tool.department !== 'home' ? ADMIN_DEPARTMENT_MAP[tool.department] : null;
+                  const count = getToolAlertCount(tool.alertKey);
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onNavigate(tool.id)}
+                      className="flex items-start gap-3 p-3.5 rounded-xl border border-border bg-card hover:border-primary/50 hover:shadow-md transition-all text-start group"
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          dept ? `${dept.accentBg} ${dept.accentText}` : 'bg-primary/10 text-primary'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-foreground group-hover:text-primary truncate">
+                            {tool.label[language]}
+                          </span>
+                          {count > 0 && (
+                            <Badge variant="destructive" className="text-[10px] h-5 px-1.5 shrink-0">
+                              {count}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
+                          {tool.description[language]}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-      </section>
+      </div>
+
+      {/* Main Serene View (Hidden only while typing a search) */}
+      {!searchQuery.trim() && (
+        <>
+          {/* 1. Live KPI Statistics */}
+          <AdminStats />
+
+          {/* Emergency Platform Risk Banner if active */}
+          {activeRisk && (
+            <Card className="border-2 border-destructive bg-destructive/10 shadow-lg">
+              <CardContent className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-destructive text-white animate-pulse">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-destructive">
+                      {isRTL ? 'حالة طوارئ معلنة على مستوى المنصة' : 'Platform Emergency Alert Active'}
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {activeRisk.description || activeRisk.title || (isRTL ? 'يرجى مراجعة الرادار الذكي فوراً.' : 'Action required.')}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => onNavigate('mega-ai-ops')}
+                  className="gap-2 shadow-sm shrink-0"
+                >
+                  <span>{isRTL ? 'فتح غرفة العمليات' : 'Open Ops Room'}</span>
+                  <Arrow className="w-4 h-4" />
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 2. Needs Attention Now */}
+          <section className="space-y-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-500" />
+              <h2 className="text-base font-extrabold text-foreground">
+                {isRTL ? 'يحتاج انتباهك الآن' : 'Needs Your Attention Now'}
+              </h2>
+              {activeAlerts.length > 0 && (
+                <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 font-bold">
+                  {activeAlerts.length}
+                </Badge>
+              )}
+            </div>
+
+            {activeAlerts.length === 0 ? (
+              <div className="flex items-center gap-3 px-4 py-3.5 rounded-xl border border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 text-sm font-medium">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span>
+                  {isRTL
+                    ? 'كل شيء مستقر — لا توجد طلبات أو تنبيهات عاجلة بانتظار المراجعة الآن.'
+                    : 'Everything looks healthy — no urgent pending actions right now.'}
+                </span>
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {activeAlerts.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => onNavigate(a.id)}
+                    className={`text-start rounded-xl border p-3.5 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${a.tone}`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <a.icon className="w-5 h-5" />
+                      <span className="text-2xl font-extrabold">{a.count}</span>
+                    </div>
+                    <div className="text-xs font-bold leading-snug">{a.label}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Pinned Daily Quick Access */}
+          {pinnedTools.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                  <h2 className="text-base font-extrabold text-foreground">
+                    {isRTL ? 'الوصول السريع اليومي (المفضلة)' : 'Daily Quick Access'}
+                  </h2>
+                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  {isRTL ? 'يمكنك تثبيت أو إزالة أي أداة بالضغط على النجمة ⭐' : 'Click ⭐ on any tool to customize'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {pinnedTools.slice(0, 6).map((tool) => {
+                  const Icon = tool.icon;
+                  const dept = tool.department !== 'home' ? ADMIN_DEPARTMENT_MAP[tool.department] : null;
+                  const alertCount = getToolAlertCount(tool.alertKey);
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onNavigate(tool.id)}
+                      className="relative flex flex-col items-start gap-2.5 p-3.5 rounded-xl border border-border/80 bg-card hover:border-primary/50 hover:shadow-md hover:-translate-y-0.5 transition-all text-start group"
+                    >
+                      <div className="w-full flex items-center justify-between">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                            dept ? `${dept.accentBg} ${dept.accentText}` : 'bg-primary/10 text-primary'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        {alertCount > 0 && (
+                          <Badge variant="destructive" className="text-[10px] px-1.5 h-5 font-bold">
+                            {alertCount}
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-foreground group-hover:text-primary leading-snug line-clamp-2">
+                        {tool.label[language]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 4. The 6 Clean Main Department Workspaces */}
+          <section className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-foreground">
+                  {isRTL ? 'الأقسام الرئيسية للإدارة (6 أقسام)' : 'Main Admin Departments (6)'}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isRTL
+                    ? 'اختر القسم المطلوب لتظهر لك أدواته فقط بشكل مرتب وواضح دون تشتيت'
+                    : 'Pick a department to view only its tools cleanly without clutter'}
+                </p>
+              </div>
+
+              <Button
+                variant={selectedDepartment === 'all' ? 'default' : 'outline'}
+                size="sm"
+                onClick={() =>
+                  selectedDepartment === 'all' ? setSelectedDepartment(null) : openDepartment('all')
+                }
+                className="rounded-xl gap-1.5 text-xs font-semibold self-start sm:self-auto"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                {selectedDepartment === 'all'
+                  ? isRTL
+                    ? 'إخفاء الدليل الكامل'
+                    : 'Hide Full Directory'
+                  : isRTL
+                    ? `عرض كل الأدوات (${ADMIN_TOOLS.length - 1})`
+                    : `View All Tools (${ADMIN_TOOLS.length - 1})`}
+              </Button>
+            </div>
+
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {ADMIN_DEPARTMENTS.map((dept) => {
+                const DeptIcon = dept.icon;
+                const deptTools = getToolsByDepartment(dept.id);
+                const deptAlerts = getDepartmentAlertCount(dept.id);
+                const isSelected = selectedDepartment === dept.id;
+
+                return (
+                  <Card
+                    key={dept.id}
+                    className={`rounded-2xl border transition-all duration-200 overflow-hidden flex flex-col justify-between ${
+                      isSelected
+                        ? `ring-2 ring-primary border-primary shadow-md`
+                        : 'border-border/80 hover:border-primary/40 hover:shadow-md'
+                    }`}
+                  >
+                    <CardContent className="p-5 space-y-4 flex-1 flex flex-col">
+                      {/* Header */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${dept.accentBg} ${dept.accentText}`}
+                          >
+                            <DeptIcon className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-base font-extrabold text-foreground truncate">
+                              {dept.label[language]}
+                            </h3>
+                            <span className="text-xs text-muted-foreground font-medium">
+                              {isRTL ? `${deptTools.length} أدوات منظمة` : `${deptTools.length} tools`}
+                            </span>
+                          </div>
+                        </div>
+
+                        {deptAlerts > 0 && (
+                          <Badge variant="destructive" className="text-[11px] font-bold shrink-0">
+                            {isRTL ? `${deptAlerts} تنبيه` : `${deptAlerts} alerts`}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {/* Plain Description */}
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        {dept.description[language]}
+                      </p>
+
+                      {/* Top 3 Quick Direct Links inside the department */}
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {dept.quickIds.map((qid) => {
+                          const qTool = ADMIN_TOOL_MAP[qid];
+                          if (!qTool) return null;
+                          return (
+                            <button
+                              key={qid}
+                              type="button"
+                              onClick={() => onNavigate(qid)}
+                              className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-muted/70 hover:bg-primary hover:text-primary-foreground text-foreground/85 transition-colors"
+                            >
+                              {qTool.label[language]}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Expand Department Tools Button */}
+                      <div className="pt-2 mt-auto">
+                        <Button
+                          variant={isSelected ? 'default' : 'outline'}
+                          size="sm"
+                          onClick={() =>
+                            isSelected ? setSelectedDepartment(null) : openDepartment(dept.id)
+                          }
+                          className="w-full rounded-xl justify-between text-xs font-bold h-9"
+                        >
+                          <span>
+                            {isSelected
+                              ? isRTL
+                                ? 'القسم مفتوح بالأسفل'
+                                : 'Opened below'
+                              : isRTL
+                                ? `فتح كل أدوات ${dept.shortLabel.ar} (${deptTools.length})`
+                                : `Open all ${dept.shortLabel.en} (${deptTools.length})`}
+                          </span>
+                          <Arrow className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 5. Focused Department Tools Drawer (only shows when user clicks a department or "View All") */}
+          {selectedDepartment && (
+            <section
+              ref={explorerRef}
+              className="rounded-2xl border-2 border-primary/25 bg-card p-5 space-y-4 shadow-sm scroll-mt-24"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border/60">
+                <div className="flex items-center gap-2.5">
+                  {selectedDepartment !== 'all' && (() => {
+                    const dept = ADMIN_DEPARTMENT_MAP[selectedDepartment];
+                    const DeptIcon = dept.icon;
+                    return (
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${dept.accentBg} ${dept.accentText}`}>
+                        <DeptIcon className="w-5 h-5" />
+                      </div>
+                    );
+                  })()}
+                  <div>
+                    <h3 className="text-base font-extrabold text-foreground">
+                      {selectedDepartment === 'all'
+                        ? isRTL
+                          ? `جميع أدوات لوحة الإدارة (${explorerTools.length} أداة)`
+                          : `All Admin Tools (${explorerTools.length})`
+                        : ADMIN_DEPARTMENT_MAP[selectedDepartment].label[language]}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {selectedDepartment === 'all'
+                        ? isRTL
+                          ? 'اضغط على أي أداة لفتحها مباشرة، أو اضغط ⭐ لتثبيتها في الوصول السريع.'
+                          : 'Click any tool to open it, or click ⭐ to pin it to quick access.'
+                        : ADMIN_DEPARTMENT_MAP[selectedDepartment].description[language]}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Quick Department Switch Pills + Close */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {ADMIN_DEPARTMENTS.map((dept) => (
+                    <Button
+                      key={dept.id}
+                      variant={selectedDepartment === dept.id ? 'default' : 'ghost'}
+                      size="sm"
+                      onClick={() => setSelectedDepartment(dept.id)}
+                      className="rounded-lg h-7 px-2.5 text-[11px] font-semibold"
+                    >
+                      {dept.shortLabel[language]}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => setSelectedDepartment(null)}
+                    className="h-7 w-7 rounded-lg"
+                    title={isRTL ? 'إغلاق' : 'Close'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {explorerTools.map((tool) => {
+                  const Icon = tool.icon;
+                  const dept = tool.department !== 'home' ? ADMIN_DEPARTMENT_MAP[tool.department] : null;
+                  const count = getToolAlertCount(tool.alertKey);
+                  const isPinned = pinnedTabs.includes(tool.id);
+
+                  return (
+                    <div
+                      key={tool.id}
+                      onClick={() => onNavigate(tool.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onNavigate(tool.id);
+                        }
+                      }}
+                      className="group cursor-pointer rounded-xl border border-border/80 bg-background/60 hover:bg-card p-4 transition-all hover:-translate-y-0.5 hover:shadow-md hover:border-primary/40 flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            dept ? `${dept.accentBg} ${dept.accentText}` : 'bg-primary/10 text-primary'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {count > 0 && (
+                            <Badge variant="destructive" className="text-[10px] px-1.5 h-5 font-bold">
+                              {count}
+                            </Badge>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => handleTogglePin(e, tool.id)}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              isPinned
+                                ? 'text-amber-500 bg-amber-500/10'
+                                : 'text-muted-foreground/50 hover:text-amber-500 hover:bg-muted'
+                            }`}
+                            title={isPinned ? (isRTL ? 'إزالة من المفضلة' : 'Unpin') : isRTL ? 'تثبيت في المفضلة' : 'Pin'}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-amber-500' : ''}`} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <h4 className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
+                            {tool.label[language]}
+                          </h4>
+                          <Arrow className="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 mt-1">
+                          {tool.description[language]}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 };

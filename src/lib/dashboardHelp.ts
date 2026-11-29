@@ -68,6 +68,13 @@ export const ITEM_HELP: Record<string, Bilingual> = {
   'instructor-settings': { ar: 'نِسَب العمولة وإعدادات تسجيل المعلمين.', en: 'Commission rates and instructor onboarding settings.' },
   'teachers-onboarding': { ar: 'متابعة مراحل انضمام المعلمين، توثيق البنوك، معاينة العقود، وإدارة المصادر وقالب الشرح.', en: 'Track teacher onboarding, verify bank accounts, inspect signed contracts, and manage teaching resources.' },
   'payout-negotiations': { ar: 'غرفة المفاوضة المالية، تحديد عروض الدفع (مقطوع/نسبة/هجين)، واعتماد الاتفاق النهائي.', en: 'Payout negotiation room, offer decision engine (fixed/percentage/hybrid), and final agreement settlement.' },
+  'live-payments': { ar: 'متابعة مباشرة لعمليات الدفع والاشتراكات لحظة بلحظة.', en: 'Real-time live stream of incoming payments and enrollments.' },
+  'monthly-installments': { ar: 'إدارة خطط التقسيط الشهرية واستحقاقات الطلاب.', en: 'Manage monthly installment plans and student schedules.' },
+  'instructor-payouts': { ar: 'مراجعة مستحقات المعلمين والآيبان وتسجيل التحويلات البنكية.', en: 'Review instructor dues, IBANs, and settle bank transfers.' },
+  'student-refunds': { ar: 'معالجة طلبات استرداد المبالغ للطلبة المنسحبين.', en: 'Process refunds for withdrawn students.' },
+  terms: { ar: 'إدارة الفصول الدراسية والشروط والتقويم الأكاديمي.', en: 'Manage academic terms, calendars, and policies.' },
+  nelc: { ar: 'التكامل والامتثال لمعايير المركز الوطني للتعليم الإلكتروني.', en: 'National E-Learning Center integration and compliance.' },
+  bundles: { ar: 'إنشاء باقات الدورات المخفضة وضبط قواعد أنشئ بكجك.', en: 'Manage course bundles and Build-Your-Bundle rules.' },
   general: { ar: 'الإعدادات العامة للمنصة والسياسات.', en: 'General platform settings and policies.' },
   storage: { ar: 'إدارة مساحة التخزين والملفات.', en: 'Manage storage space and files.' },
   performance: { ar: 'مؤشرات أداء المنصة وسرعتها.', en: 'Platform performance indicators.' },
@@ -97,14 +104,54 @@ export const INSTRUCTOR_GROUPS: SidebarGroupDef[] = [
 ];
 
 export const ADMIN_GROUPS: SidebarGroupDef[] = [
-  GROUP('users', 'المستخدمون', 'Users', 'إدارة الحسابات والأدوار وملفات المعلمين والطلاب.', 'Manage accounts, roles and instructor/student profiles.', ['users', 'user-insights', 'instructor-detail', 'student-detail', 'teachers-onboarding']),
-  GROUP('content', 'المحتوى التعليمي والذكاء', 'Educational Content & AI', 'الدورات والموافقات وإحصائيات الفيديو وطلاب المعاينة والذكاء الاصطناعي.', 'Courses, approvals, video statistics, preview students and AI Control.', ['courses', 'course-approvals', 'bundles', 'communities', 'video-analytics', 'preview-students', 'ai-control', 'mega-ai-ops']),
-  GROUP('academic', 'الهيكل الأكاديمي', 'Academic Structure', 'الجهات والكليات والتخصصات وتوزيع الطلاب.', 'Institutions, colleges, majors and student distribution.', ['universities', 'colleges', 'majors', 'students-by-major']),
-  GROUP('finance', 'المالية', 'Finance', 'المدفوعات وطرق الدفع والمصاريف والسحوبات والكوبونات.', 'Payments, payment methods, expenses, payouts and coupons.', ['payments', 'abandoned-payments', 'payment-methods', 'financial-dashboard', 'accounting', 'payout-negotiations', 'withdrawals', 'coupons']),
-  GROUP('support', 'الدعم والطلبات', 'Support & Requests', 'طلبات الدورات المخصصة ومحادثات الدعم وسير العمل.', 'Custom course requests, support chats and workflow.', ['requests', 'support', 'workflow']),
-  GROUP('analytics', 'التحليلات والتقارير', 'Analytics & Reports', 'التقارير الشاملة والإشعارات.', 'Comprehensive reports and notifications.', ['reports', 'notifications']),
-  GROUP('security', 'الأمان والسجلات', 'Security & Logs', 'سجلات النظام ومحاولات التقاط الشاشة.', 'System logs and screen capture attempts.', ['logs', 'capture-attempts']),
-  GROUP('settings', 'الإعدادات', 'Settings', 'إعدادات المنصة والمعلمين والتخزين والأداء.', 'Platform, instructor, storage and performance settings.', ['instructor-specialties', 'instructor-settings', 'general', 'storage', 'performance']),
+  GROUP(
+    'people',
+    'الطلاب والمعلمون',
+    'Students & Teachers',
+    'إدارة الحسابات، انضمام المعلمين وعقودهم، ملفات الطلاب، وطلاب المعاينة.',
+    'Manage accounts, teacher onboarding & contracts, student profiles, and preview leads.',
+    ['comprehensive-users', 'users', 'teachers-onboarding', 'instructor-detail', 'instructor-specialties', 'instructor-settings', 'student-detail', 'preview-students', 'user-insights']
+  ),
+  GROUP(
+    'courses',
+    'الدورات والمحتوى',
+    'Courses & Content',
+    'الدورات، اعتماد دورات المعلمين، البكجات، مجتمعات الدورات، إحصائيات الفيديو والفصول.',
+    'Courses, approvals, bundles, course communities, video analytics, and academic terms.',
+    ['courses', 'course-approvals', 'bundles', 'communities', 'video-analytics', 'terms']
+  ),
+  GROUP(
+    'finance',
+    'المالية والمدفوعات',
+    'Finance & Payments',
+    'المدفوعات، الأقساط، المصاريف، دفتر الحسابات، مستحقات المعلمين، السحوبات، الاسترداد والكوبونات.',
+    'Payments, installments, financial dashboard, ledger, teacher payouts, withdrawals, refunds & coupons.',
+    ['payments', 'live-payments', 'abandoned-payments', 'payment-methods', 'monthly-installments', 'financial-dashboard', 'accounting', 'payout-negotiations', 'instructor-payouts', 'withdrawals', 'student-refunds', 'coupons']
+  ),
+  GROUP(
+    'academic',
+    'الجامعات والتخصصات',
+    'Universities & Majors',
+    'إدارة الجامعات والكليات والتخصصات وتوزيع الطلاب عليها.',
+    'Manage universities, colleges, majors, and student distribution.',
+    ['universities', 'colleges', 'majors', 'students-by-major']
+  ),
+  GROUP(
+    'operations',
+    'الدعم والعمليات والذكاء',
+    'Support, Ops & AI',
+    'محادثات الدعم، طلبات الدورات المخصصة، سير العمل، الإشعارات، ومراكز الذكاء الاصطناعي.',
+    'Support chats, custom requests, workflow, notifications, and AI control hubs.',
+    ['support', 'requests', 'workflow', 'notifications', 'ai-control', 'mega-ai-ops']
+  ),
+  GROUP(
+    'system',
+    'التقارير والأمان والإعدادات',
+    'Reports, Security & Settings',
+    'التقارير الشاملة، حماية الفيديو، سجلات النظام، تكامل المركز الوطني والإعدادات العامة.',
+    'Reports, screen capture protection, system logs, NELC integration, and platform settings.',
+    ['reports', 'capture-attempts', 'logs', 'nelc', 'general']
+  ),
 ];
 
 export const getGroups = (role: string): SidebarGroupDef[] => {

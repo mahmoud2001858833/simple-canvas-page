@@ -1,9 +1,13 @@
-import { useState, Suspense, lazy } from 'react';
+import { useState, useEffect, Suspense, lazy } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
 import { DashboardErrorBoundary } from '@/components/dashboard/DashboardErrorBoundary';
+import { AdminWorkspaceBar } from '@/components/dashboard/admin/AdminWorkspaceBar';
+import { AdminCommandPalette } from '@/components/dashboard/admin/AdminCommandPalette';
+import { AdminTabId, isValidAdminTab, recordRecentAdminTab } from '@/lib/adminNavigation';
 import { StatsGridSkeleton, UsersTableSkeleton, CoursesTableSkeleton, PaymentsTableSkeleton, ListSkeleton } from '@/components/ui/skeletons';
 
 // Lazy load all admin components for faster initial load
@@ -53,7 +57,7 @@ const BundlesManagement = lazy(() => import('@/components/dashboard/admin/Bundle
 const AdminCommunitiesManagement = lazy(() => import('@/components/dashboard/admin/AdminCommunitiesManagement').then(m => ({ default: m.AdminCommunitiesManagement })));
 const ComprehensiveUsersHub = lazy(() => import('@/components/dashboard/admin/ComprehensiveUsersHub').then(m => ({ default: m.ComprehensiveUsersHub })));
 
-type TabType = 'overview' | 'comprehensive-users' | 'users' | 'user-insights' | 'instructor-detail' | 'student-detail' | 'courses' | 'course-approvals' | 'bundles' | 'communities' | 'requests' | 'payments' | 'live-payments' | 'abandoned-payments' | 'payment-methods' | 'monthly-installments' | 'financial-dashboard' | 'accounting' | 'withdrawals' | 'coupons' | 'universities' | 'colleges' | 'majors' | 'students-by-major' | 'reports' | 'notifications' | 'logs' | 'general' | 'settings' | 'support' | 'instructor-settings' | 'instructor-payouts' | 'student-refunds' | 'terms' | 'nelc' | 'capture-attempts' | 'workflow' | 'video-analytics' | 'instructor-specialties' | 'preview-students' | 'ai-control' | 'mega-ai-ops' | 'teachers-onboarding' | 'payout-negotiations';
+type TabType = AdminTabId;
 
 
 // Fallback components for each section
@@ -76,8 +80,34 @@ const LoadingFallback = ({ type }: { type: string }) => {
 const AdminDashboard = () => {
   const { dir } = useLanguage();
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTabParam = searchParams.get('tab');
+  const [activeTab, setActiveTabState] = useState<TabType>(
+    isValidAdminTab(initialTabParam) ? initialTabParam : 'overview'
+  );
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  // Sync URL ?tab=... changes (e.g., from header notifications or browser back/forward)
+  useEffect(() => {
+    const param = searchParams.get('tab');
+    if (isValidAdminTab(param) && param !== activeTab) {
+      setActiveTabState(param);
+    } else if (!param && activeTab !== 'overview') {
+      setActiveTabState('overview');
+    }
+  }, [searchParams]);
+
+  const setActiveTab = (tab: TabType) => {
+    setActiveTabState(tab);
+    recordRecentAdminTab(tab);
+    if (tab === 'overview') {
+      setSearchParams({}, { replace: false });
+    } else {
+      setSearchParams({ tab }, { replace: false });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const renderContent = () => {
     switch (activeTab) {
@@ -372,16 +402,29 @@ const AdminDashboard = () => {
         <DashboardHeader
           userName={profile?.full_name || profile?.email || 'Admin'}
           onMenuClick={() => setSidebarOpen(!sidebarOpen)}
+          onSearchClick={() => setCommandOpen(true)}
         />
         
-        <main className="p-6 pt-24">
+        <main className="p-4 sm:p-6 pt-24">
           <div className="max-w-7xl mx-auto">
+            <AdminWorkspaceBar
+              activeTab={activeTab}
+              onNavigate={setActiveTab}
+              onOpenSearch={() => setCommandOpen(true)}
+            />
             <DashboardErrorBoundary>
               {renderContent()}
             </DashboardErrorBoundary>
           </div>
         </main>
       </div>
+
+      <AdminCommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        activeTab={activeTab}
+        onNavigate={setActiveTab}
+      />
     </div>
   );
 };

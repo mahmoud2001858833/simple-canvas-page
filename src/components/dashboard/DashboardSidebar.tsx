@@ -51,14 +51,25 @@ import {
   Bot,
   BrainCircuit,
   Package,
+  Search,
+  Star,
 } from 'lucide-react';
 import { Inbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from 'sonner';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getGroups, ITEM_HELP } from '@/lib/dashboardHelp';
+import {
+  ADMIN_DEPARTMENTS,
+  ADMIN_TOOL_MAP,
+  AdminDepartmentId,
+  AdminTabId,
+  getPinnedAdminTabs,
+  getToolsByDepartment,
+  searchAdminTools,
+} from '@/lib/adminNavigation';
 import logoImg from '@/assets/logo.png';
 
 const HelpBubble = ({ text }: { text: string }) => (
@@ -207,14 +218,35 @@ export const DashboardSidebar = ({ activeTab, onTabChange, isOpen, onToggle, use
   const ungroupedTabs = tabs.filter((t) => t.id !== 'overview' && t.id !== 'comprehensive-users' && !groupedIds.has(t.id));
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [openAdminDept, setOpenAdminDept] = useState<AdminDepartmentId | null>(null);
+  const [pinnedAdminTabs, setPinnedAdminTabs] = useState<AdminTabId[]>(() => getPinnedAdminTabs());
+  const [favoritesExpanded, setFavoritesExpanded] = useState(true);
+
+  useEffect(() => {
+    const syncPinned = () => setPinnedAdminTabs(getPinnedAdminTabs());
+    window.addEventListener('admin-pinned-changed', syncPinned);
+    return () => window.removeEventListener('admin-pinned-changed', syncPinned);
+  }, []);
 
   useEffect(() => {
     const active = visibleGroups.find((g) => g.tabs.some((t: any) => t.id === activeTab));
     if (active) {
       setOpenGroups((prev) => (prev[active.id] ? prev : { ...prev, [active.id]: true }));
     }
+    if (userRole === 'admin') {
+      const currentTool = ADMIN_TOOL_MAP[activeTab as AdminTabId];
+      if (currentTool && currentTool.department !== 'home') {
+        setOpenAdminDept(currentTool.department);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [activeTab, userRole]);
+
+  const adminSearchResults = useMemo(() => {
+    if (userRole !== 'admin' || !sidebarSearch.trim()) return [];
+    return searchAdminTools(sidebarSearch);
+  }, [userRole, sidebarSearch]);
 
   const toggleGroup = (id: string) =>
     setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -349,8 +381,258 @@ export const DashboardSidebar = ({ activeTab, onTabChange, isOpen, onToggle, use
         </div>
 
         {/* Navigation */}
-        <nav className="p-3 space-y-1 pb-32 overflow-y-auto max-h-[calc(100vh-10rem)] sidebar-scrollbar relative">
-          {isOpen ? (
+        <nav className="p-3 space-y-1.5 pb-32 overflow-y-auto max-h-[calc(100vh-10rem)] sidebar-scrollbar relative">
+          {userRole === 'admin' ? (
+            isOpen ? (
+              <>
+                {/* Instant Sidebar Search for Admin */}
+                <div className="relative mb-2">
+                  <Search className="w-4 h-4 text-white/45 absolute top-2.5 start-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={sidebarSearch}
+                    onChange={(e) => setSidebarSearch(e.target.value)}
+                    placeholder={language === 'ar' ? 'ابحث في القائمة...' : 'Filter menu...'}
+                    className="w-full h-9 rounded-xl bg-white/10 border border-white/15 focus:border-primary/60 focus:bg-white/15 text-xs text-white placeholder:text-white/45 ps-9 pe-8 outline-none transition-colors"
+                  />
+                  {sidebarSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setSidebarSearch('')}
+                      className="absolute top-2 end-2 p-0.5 rounded-md text-white/60 hover:text-white hover:bg-white/10"
+                      aria-label="clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {sidebarSearch.trim() ? (
+                  adminSearchResults.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-white/50">
+                      {language === 'ar' ? 'لا توجد نتائج مطابقة' : 'No matching items'}
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="px-2 text-[11px] text-white/50 font-medium">
+                        {language === 'ar'
+                          ? `النتائج (${adminSearchResults.length})`
+                          : `Results (${adminSearchResults.length})`}
+                      </p>
+                      {adminSearchResults.map((tool) => {
+                        const Icon = tool.icon;
+                        const isActive = activeTab === tool.id;
+                        return (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            onClick={() => {
+                              onTabChange(tool.id);
+                              setSidebarSearch('');
+                              if (window.innerWidth < 768) onToggle();
+                            }}
+                            className={cn(
+                              'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-start transition-all',
+                              isActive
+                                ? 'bg-gradient-to-r from-primary/90 to-primary/70 text-white shadow-md'
+                                : 'text-white/80 hover:bg-white/10 hover:text-white'
+                            )}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span className="text-xs font-medium truncate">{tool.label[language]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {/* Home / Overview Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTabChange('overview');
+                        if (window.innerWidth < 768) onToggle();
+                      }}
+                      className={cn(
+                        'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200',
+                        activeTab === 'overview'
+                          ? 'bg-gradient-to-r from-primary/90 to-primary/70 text-white shadow-lg shadow-primary/20 font-bold'
+                          : 'text-white/85 hover:bg-white/10 hover:text-white font-medium'
+                      )}
+                    >
+                      <LayoutDashboard className="w-5 h-5 shrink-0" />
+                      <span className="text-sm truncate">{language === 'ar' ? 'الرئيسية' : 'Overview'}</span>
+                    </button>
+
+                    {/* Pinned Quick Favorites */}
+                    {pinnedAdminTabs.length > 0 && (
+                      <div className="pt-1.5 pb-1 border-b border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setFavoritesExpanded((v) => !v)}
+                          className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-amber-300/90 hover:text-amber-200 transition-colors"
+                        >
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            {language === 'ar' ? 'الوصول السريع' : 'Quick Access'}
+                          </span>
+                          <ChevronDown
+                            className={cn(
+                              'w-3.5 h-3.5 transition-transform',
+                              favoritesExpanded ? 'rotate-0' : dir === 'rtl' ? 'rotate-90' : '-rotate-90'
+                            )}
+                          />
+                        </button>
+                        {favoritesExpanded && (
+                          <div className="space-y-0.5 mt-1">
+                            {pinnedAdminTabs.slice(0, 6).map((id) => {
+                              const tool = ADMIN_TOOL_MAP[id];
+                              if (!tool) return null;
+                              const Icon = tool.icon;
+                              const isActive = activeTab === id;
+                              return (
+                                <button
+                                  key={`pin-${id}`}
+                                  type="button"
+                                  onClick={() => {
+                                    onTabChange(id);
+                                    if (window.innerWidth < 768) onToggle();
+                                  }}
+                                  className={cn(
+                                    'w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-start transition-all',
+                                    isActive
+                                      ? 'bg-primary text-white font-semibold shadow-sm'
+                                      : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                  )}
+                                >
+                                  <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                                  <span className="text-xs font-medium truncate">{tool.label[language]}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 6 Clean Accordion Departments */}
+                    <div className="pt-1 space-y-1">
+                      <p className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-white/40">
+                        {language === 'ar' ? 'الأقسام الرئيسية (6)' : 'Main Departments (6)'}
+                      </p>
+                      {ADMIN_DEPARTMENTS.map((dept) => {
+                        const deptTools = getToolsByDepartment(dept.id).filter((t) => t.id !== 'settings');
+                        const DeptIcon = dept.icon;
+                        const expanded = openAdminDept === dept.id;
+                        const hasActive = deptTools.some((t) => t.id === activeTab);
+                        return (
+                          <div key={dept.id} className="rounded-xl overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setOpenAdminDept(expanded ? null : dept.id)}
+                              className={cn(
+                                'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-start',
+                                hasActive
+                                  ? 'bg-white/12 text-white font-bold'
+                                  : expanded
+                                    ? 'bg-white/8 text-white font-semibold'
+                                    : 'text-white/75 hover:bg-white/8 hover:text-white font-medium'
+                              )}
+                            >
+                              <DeptIcon className="w-4 h-4 shrink-0 text-amber-300/90" />
+                              <span className="text-xs flex-1 truncate">{dept.label[language]}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/10 text-white/70 font-semibold">
+                                {deptTools.length}
+                              </span>
+                              <ChevronDown
+                                className={cn(
+                                  'w-3.5 h-3.5 shrink-0 text-white/50 transition-transform duration-200',
+                                  expanded ? 'rotate-0' : dir === 'rtl' ? 'rotate-90' : '-rotate-90'
+                                )}
+                              />
+                            </button>
+
+                            {expanded && (
+                              <div className="mt-1 mb-1.5 space-y-0.5 ps-3 border-s border-white/10 ms-4">
+                                {deptTools.map((tool) => {
+                                  const ToolIcon = tool.icon;
+                                  const isActive = activeTab === tool.id;
+                                  return (
+                                    <div key={tool.id} className="flex items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onTabChange(tool.id);
+                                          if (window.innerWidth < 768) onToggle();
+                                        }}
+                                        className={cn(
+                                          'flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-start transition-all',
+                                          isActive
+                                            ? 'bg-gradient-to-r from-primary/90 to-primary/70 text-white shadow-md font-semibold'
+                                            : 'text-white/70 hover:bg-white/8 hover:text-white'
+                                        )}
+                                      >
+                                        <ToolIcon className="w-4 h-4 shrink-0" />
+                                        <span className="text-xs truncate">{tool.label[language]}</span>
+                                      </button>
+                                      <HelpBubble text={tool.description[language]} />
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              /* Collapsed Admin Sidebar: Clean 7 icons (Overview + 6 Departments) instead of 44 */
+              <div className="space-y-1.5 flex flex-col items-center">
+                <button
+                  type="button"
+                  onClick={() => onTabChange('overview')}
+                  title={language === 'ar' ? 'الرئيسية' : 'Overview'}
+                  className={cn(
+                    'w-12 h-11 rounded-xl flex items-center justify-center transition-all',
+                    activeTab === 'overview'
+                      ? 'bg-primary text-white shadow-md'
+                      : 'text-white/75 hover:bg-white/10 hover:text-white'
+                  )}
+                >
+                  <LayoutDashboard className="w-5 h-5" />
+                </button>
+                <div className="w-8 h-px bg-white/15 my-1" />
+                {ADMIN_DEPARTMENTS.map((dept) => {
+                  const DeptIcon = dept.icon;
+                  const deptTools = getToolsByDepartment(dept.id);
+                  const hasActive = deptTools.some((t) => t.id === activeTab);
+                  return (
+                    <button
+                      key={dept.id}
+                      type="button"
+                      onClick={() => {
+                        setOpenAdminDept(dept.id);
+                        onToggle();
+                      }}
+                      title={dept.label[language]}
+                      className={cn(
+                        'w-12 h-11 rounded-xl flex items-center justify-center transition-all',
+                        hasActive
+                          ? 'bg-primary/90 text-white shadow-md'
+                          : 'text-white/70 hover:bg-white/10 hover:text-white'
+                      )}
+                    >
+                      <DeptIcon className="w-5 h-5" />
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : isOpen ? (
             <>
               {overviewTab && renderTab(overviewTab)}
               {comprehensiveTab && renderTab(comprehensiveTab)}
