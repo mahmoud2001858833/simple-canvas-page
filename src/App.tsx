@@ -48,6 +48,7 @@ const PaymentSuccess = lazyRetry(() => import("./pages/PaymentSuccess"));
 const PaymentFailed = lazyRetry(() => import("./pages/PaymentFailed"));
 const PaymentPending = lazyRetry(() => import("./pages/PaymentPending"));
 const About = lazyRetry(() => import("./pages/About"));
+const TeacherJoin = lazyRetry(() => import("./pages/TeacherJoin"));
 const ResetPassword = lazyRetry(() => import("./pages/ResetPassword"));
 const EmailVerification = lazyRetry(() => import("./pages/EmailVerification"));
 const StudentDashboard = lazyRetry(() => import("./pages/dashboard/StudentDashboard"));
@@ -181,6 +182,8 @@ const App = () => (
                           <Routes>
                             <Route path="/" element={<Index />} />
                             <Route path="/about" element={<About />} />
+                            <Route path="/join" element={<TeacherJoin />} />
+                            <Route path="/teach" element={<TeacherJoin />} />
                             <Route path="/courses" element={<Courses />} />
                             <Route path="/courses/:id" element={<CourseDetails />} />
                             <Route path="/courses/:id/community" element={<CourseCommunityPage />} />
