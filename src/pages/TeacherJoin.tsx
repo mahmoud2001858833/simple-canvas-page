@@ -40,9 +40,9 @@ import { DEFAULT_TEACHER_POLICIES, type PayoutType } from '@/lib/teacherLifecycl
 import { DEFAULT_PERCENTAGE_RATE, submitTeacherJoin } from '@/lib/teacherJoinService';
 import { cn } from '@/lib/utils';
 
-// Swap these for the teacher promo video once it is rendered.
-const PROMO_VIDEO_SRC = '/videos/josoorcom-intro.mp4';
-const PROMO_POSTER_SRC = '/videos/josoorcom-intro-poster.jpg';
+// Teacher promo video (1920x1080, 53s).
+const PROMO_VIDEO_SRC = '/videos/josoorcom-teachers.mp4';
+const PROMO_POSTER_SRC = '/videos/josoorcom-teachers-poster.jpg';
 
 const COUNTRY_CODES = [
   { code: '+966', label: '🇸🇦 +966' },
