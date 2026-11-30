@@ -889,6 +889,17 @@ const Signup = () => {
                 </motion.div>
               )}
 
+              {selectedRole === 'instructor' && (
+                <Link
+                  to="/join"
+                  className="block rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm text-foreground hover:bg-accent/20 transition-colors"
+                >
+                  {language === 'ar'
+                    ? 'أسرع طريقة: سجّل ووقّع عقدك واختر أرباحك في صفحة واحدة ←'
+                    : 'Faster: sign up, pick your payout and sign your contract on one page →'}
+                </Link>
+              )}
+
               {/* Specialty Field (Only for Instructors) */}
               {selectedRole === 'instructor' && (
                 <motion.div

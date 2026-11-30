@@ -8,6 +8,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useQuery } from '@tanstack/react-query';
 import { ResearchParticipationModal } from '@/components/dashboard/ResearchParticipationModal';
 import { DashboardErrorBoundary } from '@/components/dashboard/DashboardErrorBoundary';
+import { finalizePendingTeacherJoin } from '@/lib/teacherJoinService';
 
 // Lazy load heavy components for better initial load performance
 const InstructorStats = lazy(() => import('@/components/dashboard/instructor/InstructorStats').then(m => ({ default: m.InstructorStats })));
@@ -89,6 +90,9 @@ const InstructorDashboard = () => {
       }
       
       try {
+        // Teachers who joined from /join signed the contract there; save it before checking policies.
+        await finalizePendingTeacherJoin(user).catch((e) => console.warn('Teacher join finalize failed:', e));
+
         // Only an explicit admin setting can skip instructor onboarding
         const skipOnboarding = platformSettings?.instructor_skip_onboarding === 'true';
 

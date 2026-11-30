@@ -73,6 +73,7 @@ const Navbar = () => {
     { label: dir === 'rtl' ? 'الباقات والعروض' : 'Bundles', href: '/#bundles', sectionId: 'bundles' },
     { label: dir === 'rtl' ? 'فيديوهات توضيحية' : 'Tutorials', href: '/tutorials', sectionId: undefined },
     { label: dir === 'rtl' ? 'من نحن' : 'About Us', href: '/about', sectionId: undefined },
+    { label: dir === 'rtl' ? 'علّم معنا' : 'Teach with us', href: '/join', sectionId: undefined },
     { label: dir === 'rtl' ? 'كيف يعمل' : 'How It Works', href: '/#how-it-works', sectionId: 'how-it-works' },
     { label: dir === 'rtl' ? 'الأسئلة الشائعة' : 'FAQ', href: '/#faq', sectionId: 'faq' },
   ];
