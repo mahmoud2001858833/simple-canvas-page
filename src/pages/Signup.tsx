@@ -17,6 +17,7 @@ import { normalizeEmail, isValidEmail as isUsableEmail } from '@/lib/email';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import { useProfileFieldsRequired } from '@/hooks/useProfileFieldsRequired';
 import { finalizePendingTeacherJoin, type TeacherSignupMetadata } from '@/lib/teacherJoinService';
+import { buildStudentSignupMetadata, finalizePendingStudentSignup } from '@/lib/studentSignupService';
 import { savePendingCertificates } from '@/lib/pendingTeacherFiles';
 
 
@@ -346,9 +347,19 @@ const Signup = () => {
     // دمج كود البلد مع رقم الهاتف
     const fullPhone = phone ? `${selectedCountry} ${phone}` : '';
 
-    // Teacher answers ride in the account metadata and are saved on the first sign-in,
-    // because a new account has no session until its email is confirmed.
+    // Student and teacher answers ride in the account metadata and are saved on the first
+    // sign-in, because a new account has no session until its email is confirmed.
     let extraMetadata: Record<string, unknown> | undefined;
+    if (selectedRole === 'student') {
+      const studentSignup = buildStudentSignupMetadata({
+        university_id: selectedUniversity,
+        major_id: selectedMajor,
+        study_year: selectedYear,
+        academic_degree: academicDegree,
+        academic_year: academicYear,
+      });
+      if (studentSignup) extraMetadata = { student_signup: studentSignup };
+    }
     if (selectedRole === 'instructor') {
       const teacherSignup: TeacherSignupMetadata = {
         specialty: specialty.trim(),
@@ -393,24 +404,15 @@ const Signup = () => {
         toast.error(errorMessage);
         setLoading(false);
       } else {
-        // Update profile and initialize instructor lifecycle
+        // With a session already (no email confirmation), save the answers now;
+        // otherwise they are saved on the first sign-in.
         setTimeout(async () => {
           try {
             const { data: { user: newUser } } = await supabase.auth.getUser();
             if (newUser) {
-              const updateData: any = {};
               if (selectedRole === 'student') {
-                if (selectedUniversity) updateData.university_id = selectedUniversity;
-                if (selectedMajor) updateData.major_id = selectedMajor;
-                if (selectedYear) updateData.study_year = selectedYear;
-                if (academicDegree) updateData.academic_degree = academicDegree;
-                if (academicYear) updateData.academic_year = academicYear;
+                await finalizePendingStudentSignup(newUser);
               }
-              if (Object.keys(updateData).length > 0) {
-                await supabase.from('profiles').update(updateData).eq('id', newUser.id);
-              }
-
-              // With a session already (no email confirmation), save the teacher answers now.
               if (selectedRole === 'instructor') {
                 await finalizePendingTeacherJoin(newUser);
               }

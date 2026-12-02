@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode, useCa
 import { supabase } from '@/integrations/supabase/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { User, Session } from '@supabase/supabase-js';
+import { finalizePendingStudentSignup, hasPendingStudentSignup } from '@/lib/studentSignupService';
 
 export type UserRole = 'student' | 'instructor' | 'secretary' | 'production' | 'admin';
 
@@ -264,6 +265,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           setTimeout(() => {
             if (mounted) fetchUserData(newSession.user.id);
           }, 0);
+          // Save what a student picked at signup before the email was confirmed.
+          if (hasPendingStudentSignup(newSession.user)) {
+            const signedInUser = newSession.user;
+            setTimeout(() => {
+              finalizePendingStudentSignup(signedInUser)
+                .then((changed) => { if (changed && mounted) fetchUserData(signedInUser.id); })
+                .catch((e) => console.warn('Student signup finalize failed:', e));
+            }, 0);
+          }
         } else {
           setProfile(null);
           setRole(null);
