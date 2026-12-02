@@ -124,3 +124,20 @@ Deno.test("inquiry falls through HTML error pages to the shape the bank accepts"
   assertEquals(raw.variant, "reference_numeric_type");
   assertEquals(raw.attempts[0].page, "[Alinma Pay Error] Alinma Pay Error Invalid request");
 });
+
+Deno.test("receipt encrypted with the whole 32-byte key (AES-256) also decrypts", () => {
+  const full = new Uint8Array(KEY.match(/../g)!.map((h) => parseInt(h, 16)));
+  for (const [algo, key, iv] of [["aes-256-ecb", full, null], ["aes-256-cbc", full, new Uint8Array(16)], ["aes-128-cbc", full.slice(0, 16), new Uint8Array(16)]] as const) {
+    const c = createCipheriv(algo, key, iv);
+    const out = new Uint8Array([...c.update(new TextEncoder().encode(JSON.stringify(success))), ...c.final()]);
+    assertEquals(decryptAlinmaData(btoa(String.fromCharCode(...out)), KEY), success, algo);
+  }
+  // URL-encoded data still decrypts
+  assertEquals(decryptAlinmaData(encodeURIComponent(bankEncrypt(success)), KEY), success);
+});
+
+Deno.test("the docs' receipt sample shape (status + responseCode 00) is read", () => {
+  const sample = { transactionId: payment.tabby_payment_id, status: "SUCCESS", amount: "1.00", responseCode: "00", message: "Transaction Approved" };
+  assertEquals(readBankMessage(sample, payment).status, "paid");
+  assertEquals(readBankMessage({ ...sample, status: "FAILURE", responseCode: "226" }, payment).status, "failed");
+});

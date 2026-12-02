@@ -10,19 +10,24 @@
 import { createDecipheriv } from "node:crypto";
 import { amountsMatch } from "./paymentRules.ts";
 
-export function merchantKeyBytes(merchantKey: string): Uint8Array {
+function hexOrText(merchantKey: string): Uint8Array {
   const k = merchantKey.trim();
   if (/^[0-9a-fA-F]+$/.test(k) && k.length >= 32 && k.length % 2 === 0) {
     const bytes = new Uint8Array(k.length / 2);
     for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(k.slice(i * 2, i * 2 + 2), 16);
-    return bytes.slice(0, 16);
+    return bytes;
   }
-  return new TextEncoder().encode(k).slice(0, 16);
+  return new TextEncoder().encode(k);
+}
+
+/** First 16 bytes of the merchant key (AES-128), as the known integrations use it. */
+export function merchantKeyBytes(merchantKey: string): Uint8Array {
+  return hexOrText(merchantKey).slice(0, 16);
 }
 
 function base64ToBytes(value: string): Uint8Array | null {
   try {
-    let s = value.trim().replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
+    let s = decodeURIComponent(value.trim()).replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
     while (s.length % 4) s += "=";
     const bin = atob(s);
     const out = new Uint8Array(bin.length);
@@ -33,23 +38,34 @@ function base64ToBytes(value: string): Uint8Array | null {
   }
 }
 
-/** Decrypts the bank's `data` field. Returns null when it is not genuine bank data. */
+/**
+ * Decrypts the bank's `data` field. Returns null when it is not genuine bank data.
+ * The bank's docs say "AES with the merchant key (hex)" without naming the mode, so the known
+ * readings are tried: AES-256 with the whole 32-byte key, and AES-128 with its first 16 bytes,
+ * each in ECB and in CBC with a zero IV. Only a result that parses as a JSON object is accepted.
+ */
 export function decryptAlinmaData(data: unknown, merchantKey: string): Record<string, unknown> | null {
   if (typeof data !== "string" || data.length < 16 || !merchantKey) return null;
   const cipher = base64ToBytes(data);
   if (!cipher || cipher.length === 0 || cipher.length % 16 !== 0) return null;
-  const key = merchantKeyBytes(merchantKey);
-  if (key.length !== 16) return null;
-  try {
-    const decipher = createDecipheriv("aes-128-ecb", key, null);
-    const plain = new TextDecoder().decode(
-      new Uint8Array([...decipher.update(cipher), ...decipher.final()]),
-    );
-    const parsed = JSON.parse(plain);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
+  const full = hexOrText(merchantKey);
+  const tries: [string, Uint8Array, Uint8Array | null][] = [];
+  if (full.length >= 32) tries.push(["aes-256-ecb", full.slice(0, 32), null]);
+  if (full.length >= 16) tries.push(["aes-128-ecb", full.slice(0, 16), null]);
+  if (full.length >= 32) tries.push(["aes-256-cbc", full.slice(0, 32), new Uint8Array(16)]);
+  if (full.length >= 16) tries.push(["aes-128-cbc", full.slice(0, 16), new Uint8Array(16)]);
+  for (const [algo, key, iv] of tries) {
+    try {
+      const decipher = createDecipheriv(algo, key, iv);
+      const plain = new TextDecoder("utf-8", { fatal: true }).decode(
+        new Uint8Array([...decipher.update(cipher), ...decipher.final()]),
+      );
+      const start = plain.indexOf("{");
+      const parsed = JSON.parse(start > 0 ? plain.slice(start) : plain);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch { /* try the next reading */ }
   }
+  return null;
 }
 
 /** Picks a field by any casing, also looking inside the usual nested objects. */
@@ -59,13 +75,15 @@ export function pick(obj: Record<string, unknown>, ...keys: string[]): string {
     const v = obj[nested];
     if (v && typeof v === "object" && !Array.isArray(v)) sources.push(v as Record<string, unknown>);
   }
-  const wanted = keys.map((k) => k.toLowerCase());
-  for (const src of sources) {
-    for (const k of Object.keys(src)) {
-      if (!wanted.includes(k.toLowerCase())) continue;
-      const v = src[k];
-      if (v !== undefined && v !== null && typeof v !== "object" && String(v).trim() !== "") {
-        return String(v).trim();
+  // Keys are tried in the order given (first = most authoritative), in any casing.
+  for (const key of keys.map((k) => k.toLowerCase())) {
+    for (const src of sources) {
+      for (const k of Object.keys(src)) {
+        if (k.toLowerCase() !== key) continue;
+        const v = src[k];
+        if (v !== undefined && v !== null && typeof v !== "object" && String(v).trim() !== "") {
+          return String(v).trim();
+        }
       }
     }
   }
@@ -83,7 +101,7 @@ export type BankVerdict = {
 };
 
 const BANK_FAILURE = new Set(["FAILURE", "FAILED", "UNSUCCESSFUL", "DECLINED", "CANCELED", "CANCELLED", "TIMEOUT", "REJECTED", "VOIDED"]);
-const BANK_SUCCESS = new Set(["SUCCESS", "SUCCESSFUL", "PAID", "CAPTURED", "APPROVED"]);
+const BANK_SUCCESS = new Set(["SUCCESS", "SUCCESSFUL", "PAID", "CAPTURED", "APPROVED", "TRANSACTION APPROVED", "TRANSACTION SUCCESSFUL"]);
 
 /**
  * Reads a bank message (decrypted receipt / notification, or an inquiry answer) for one payment.
@@ -94,7 +112,7 @@ export function readBankMessage(
   msg: Record<string, unknown>,
   payment: { transaction_id?: string | null; tabby_payment_id?: string | null; amount: unknown },
 ): BankVerdict {
-  const result = pick(msg, "result", "status", "transStatus", "paymentStatus").toUpperCase();
+  const result = pick(msg, "result", "status", "transStatus", "paymentStatus", "message", "responseDescription").toUpperCase();
   const responseCode = pick(msg, "responseCode", "response_code", "respCode");
   const orderId = pick(msg, "orderId", "trackId", "merchantOrderId");
   const transactionId = pick(msg, "transactionId", "tranId", "paymentId", "referenceId");
@@ -113,7 +131,8 @@ export function readBankMessage(
   if (BANK_FAILURE.has(result)) {
     return { status: "failed", description: description || "Declined by bank", ...base };
   }
-  if (BANK_SUCCESS.has(result) && responseCode === "000") {
+  // "000" in the response-code table; the docs' decrypted-receipt sample shows "00".
+  if (BANK_SUCCESS.has(result) && (responseCode === "000" || responseCode === "00")) {
     if (!amountsMatch(amount, payment.amount)) {
       return { status: "unknown", description: `Bank success but amount ${amount || "missing"} differs`, ...base };
     }
