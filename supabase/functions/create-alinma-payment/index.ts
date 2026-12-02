@@ -428,17 +428,18 @@ serve(async (req) => {
     const clientIp = merchantIp;
     const rawClientIp = extractClientIp(req);
     console.log("Client IP (raw):", rawClientIp, "-> sent IP:", merchantIp);
-    // Build return URL — redirect directly to course page or bundle success after payment
+    // Return URL: /api/payment-return catches the bank's answer (`data`, GET or POST) and
+    // forwards the customer to /payment/success with it, where it is decrypted and verified.
     const requestedOrigin = typeof body.origin === "string" ? body.origin.trim().replace(/\/+$/, "") : "";
     const rawOrigin = ALLOWED_ORIGIN.test(requestedOrigin)
       ? requestedOrigin
       : "https://www.josoorcom.com";
     const siteUrl = rawOrigin;
     const receiptUrl = cid
-      ? `${siteUrl}/payment/success?payment_id=${payment.id}&course_id=${cid}&order_id=${orderId}`
+      ? `${siteUrl}/api/payment-return?payment_id=${payment.id}&course_id=${cid}&order_id=${orderId}`
       : (bid
-        ? `${siteUrl}/payment/success?payment_id=${payment.id}&bundle_id=${bid}&order_id=${orderId}`
-        : `${siteUrl}/payment/success?payment_id=${payment.id}&order_id=${orderId}`);
+        ? `${siteUrl}/api/payment-return?payment_id=${payment.id}&bundle_id=${bid}&order_id=${orderId}`
+        : `${siteUrl}/api/payment-return?payment_id=${payment.id}&order_id=${orderId}`);
 
     const userData = JSON.stringify({
       paymentId: payment.id,
