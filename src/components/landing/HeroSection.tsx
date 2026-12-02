@@ -5,12 +5,10 @@ import { ChevronLeft, ChevronRight, Play, Sparkles, Star, ChevronDown } from 'lu
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSmoothScroll } from '@/hooks/useSmoothScroll';
 import AnimatedBackground from './AnimatedBackground';
-import { OptimizedImage } from '@/components/ui/OptimizedImage';
-import { usePlatformStats } from '@/hooks/usePlatformStats';
+import HeroScene3D from './HeroScene3D';
 const HeroSection = () => {
   const { t, dir, language } = useLanguage();
   const { scrollToElement } = useSmoothScroll();
-  const stats = usePlatformStats();
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -119,89 +117,10 @@ const HeroSection = () => {
             </motion.div>
           </motion.div>
 
-          {/* Hero Image - Premium */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.6, ease: 'easeOut' }}
-            className="relative order-1 lg:order-2 flex justify-center"
-          >
-            {/* Multi-layer glow */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-[80%] h-[80%] bg-gradient-to-br from-accent/30 via-emerald-500/20 to-teal-400/15 rounded-full blur-[80px]" />
-            </div>
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-[50%] h-[50%] bg-accent/20 rounded-full blur-[60px] translate-y-8" />
-            </div>
-            
-            {/* Main image with premium frame */}
-            <div className="relative z-10">
-              {/* Decorative ring */}
-              <div className="absolute -inset-4 rounded-[2.5rem] bg-gradient-to-br from-accent/30 via-transparent to-emerald-500/20 blur-sm" />
-              <div className="absolute -inset-[1px] rounded-[2rem] bg-gradient-to-br from-accent/40 via-white/10 to-emerald-400/30" />
-              
-              <div className="relative rounded-[2rem] overflow-hidden bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-sm p-1">
-                <div className="rounded-[1.75rem] overflow-hidden aspect-[3/4] max-w-sm xl:max-w-md mx-auto">
-                  <OptimizedImage 
-                    src="/hero-student.webp"
-                    webpSrc="/hero-student.webp"
-                    avifSrc="/hero-student.avif"
-                    alt={language === 'ar' ? "طالب يدرس على منصة جسوركم التعليمية" : "Student learning on the Josoorkom e-learning platform"}
-                    width={768}
-                    height={1024}
-                    priority={true}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              </div>
-              
-              {/* Platform Logo - premium floating */}
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4, duration: 0.5, ease: 'easeOut' }}
-                className="absolute -top-6 left-1/2 -translate-x-1/2 z-20"
-              >
-                <div className="bg-white rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.12)] p-3 border border-accent/20 ring-1 ring-accent/10">
-                  <OptimizedImage 
-                    src="/logo-192.png"
-                    alt={language === 'ar' ? "شعار جسوركم" : "Josoorkom Logo"}
-                    width={80}
-                    height={80}
-                    priority={true}
-                    className="w-16 h-16 md:w-20 md:h-20 object-contain"
-                  />
-                </div>
-              </motion.div>
-              
-              {/* Floating badges */}
-              <motion.div
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.7, duration: 0.4 }}
-                className="absolute -bottom-3 -left-6 bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_8px_24px_rgba(0,0,0,0.1)] p-3 flex items-center gap-3 border border-white/50 animate-float-delayed"
-              >
-                <div className="w-10 h-10 bg-gradient-to-br from-accent to-yellow-500 rounded-xl flex items-center justify-center shadow-sm">
-                  <span className="text-lg">⭐</span>
-                </div>
-                <div>
-                  <div className="text-[11px] text-muted-foreground font-medium">{dir === 'rtl' ? 'تقييم' : 'Rating'}</div>
-                  <div className="font-bold text-sm text-foreground">{stats.avgRating > 0 ? `${stats.avgRating}/5` : '—'}</div>
-                </div>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, scale: 0.5 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.8, duration: 0.4 }}
-                className="absolute top-1/2 -translate-y-1/2 -right-10 bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_8px_24px_rgba(0,0,0,0.1)] p-3 border border-white/50 animate-float-slow"
-              >
-                <div className="w-10 h-10 bg-gradient-to-br from-sky-500 to-primary rounded-xl flex items-center justify-center shadow-sm">
-                  <span className="text-lg">📚</span>
-                </div>
-              </motion.div>
-            </div>
-          </motion.div>
+          {/* Hero scene: a bridge rising out of an open book */}
+          <div className="relative order-1 lg:order-2 flex justify-center">
+            <HeroScene3D />
+          </div>
         </div>
       </div>
 

@@ -1,0 +1,228 @@
+/* Hero 3D scene — only transform and opacity animate (GPU friendly), no blur filters. */
+.h3d {
+  --gold: #e8b931;
+  --gold-light: #fbe7a1;
+  --emerald: #064e3b;
+  --paper: #f7f1e1;
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  aspect-ratio: 1 / 1;
+  margin-inline: auto;
+  perspective: 1100px;
+  perspective-origin: 50% 40%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.h3d-glow {
+  position: absolute;
+  inset: 6% 4% 10%;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side at 50% 62%, rgba(232, 185, 49, 0.32), transparent 70%),
+    radial-gradient(closest-side at 50% 45%, rgba(20, 184, 166, 0.22), transparent 75%);
+  animation: h3d-breathe 6s ease-in-out infinite alternate;
+}
+
+.h3d-stage {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(calc(8deg + var(--tilt-x, 0deg))) rotateY(var(--tilt-y, 0deg));
+  will-change: transform;
+}
+
+.h3d-sway {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  animation: h3d-sway 10s ease-in-out infinite alternate;
+}
+
+/* ---------- Book ---------- */
+.h3d-book {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  top: 44%;
+  height: 42%;
+  transform-style: preserve-3d;
+  transform: rotateX(66deg) translateZ(-10px);
+}
+.h3d-cover {
+  position: absolute;
+  inset: -3% -2.5%;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #065f46, var(--emerald) 60%, #022c22);
+  box-shadow: 0 0 0 3px rgba(232, 185, 49, 0.55), 0 40px 60px -20px rgba(0, 0, 0, 0.6);
+  transform: translateZ(-6px);
+}
+.h3d-page {
+  position: absolute;
+  top: 3%;
+  bottom: 3%;
+  width: 48%;
+  padding: 9% 7%;
+  display: flex;
+  flex-direction: column;
+  gap: 7%;
+  background: linear-gradient(90deg, #e9dcbc, var(--paper) 30%, var(--paper) 70%, #efe4c7);
+  border-radius: 6px;
+  transform-style: preserve-3d;
+}
+.h3d-page--left {
+  left: 2%;
+  transform-origin: 100% 50%;
+  transform: rotateY(12deg);
+  background: linear-gradient(90deg, var(--paper) 55%, #ded0ad);
+}
+.h3d-page--right {
+  right: 2%;
+  transform-origin: 0% 50%;
+  transform: rotateY(-12deg);
+  background: linear-gradient(90deg, #ded0ad, var(--paper) 45%);
+}
+.h3d-page span {
+  display: block;
+  height: 5%;
+  min-height: 3px;
+  border-radius: 99px;
+  background: rgba(6, 78, 59, 0.22);
+}
+.h3d-page span.short { width: 62%; margin-inline-start: auto; }
+.h3d-spine {
+  position: absolute;
+  left: 49.2%;
+  top: 2%;
+  bottom: 2%;
+  width: 1.6%;
+  border-radius: 99px;
+  background: linear-gradient(180deg, var(--gold-light), var(--gold) 50%, #b07d12);
+}
+
+/* ---------- Bridge ---------- */
+.h3d-bridge {
+  position: absolute;
+  left: 6%;
+  width: 88%;
+  top: 13%;
+  height: auto;
+  overflow: visible;
+  transform: translateZ(18px);
+}
+.h3d-tower rect:first-child {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: h3d-rise 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
+}
+.h3d-cables path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: h3d-draw 1.4s cubic-bezier(0.6, 0, 0.2, 1) 0.6s forwards;
+}
+.h3d-hangers {
+  animation: h3d-fade 0.8s ease-out 1.6s both;
+}
+.h3d-words text {
+  fill: var(--gold-light);
+  stroke: #04342a;
+  stroke-width: 3px;
+  paint-order: stroke;
+  font-family: inherit;
+  animation: h3d-fade 0.8s ease-out 1.9s both;
+}
+.h3d-words text:nth-child(2) { animation-delay: 2.15s; }
+.h3d-words text:nth-child(3) { animation-delay: 2.4s; }
+.h3d-traveller { animation: h3d-fade 0.6s ease-out 2.2s both; }
+
+/* ---------- Floating subjects ---------- */
+.h3d-chip {
+  position: absolute;
+  transform-style: preserve-3d;
+  animation: h3d-fade 0.7s ease-out both;
+}
+.h3d-chip-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.38em 0.85em 0.38em 0.42em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--emerald);
+  font-size: clamp(11px, 2.6vw, 14px);
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(232, 185, 49, 0.35);
+  animation: h3d-bob 5s ease-in-out infinite alternate;
+}
+.h3d-chip-glyph {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9em;
+  height: 1.9em;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  background: linear-gradient(160deg, var(--gold-light), var(--gold));
+  color: #3b2a03;
+  font-size: 0.85em;
+  font-weight: 800;
+}
+.h3d-chip--a { top: 7%;  right: 4%;  transform: translateZ(90px);  animation-delay: 2.5s; }
+.h3d-chip--b { top: 30%; left: -2%;  transform: translateZ(60px);  animation-delay: 2.7s; }
+.h3d-chip--c { bottom: 17%; right: 0%; transform: translateZ(120px); animation-delay: 2.9s; }
+.h3d-chip--d { top: 2%;  left: 20%;  transform: translateZ(-60px) scale(0.9); animation-delay: 3.1s; opacity: 0.85; }
+.h3d-chip--e { bottom: 13%; left: 6%;  transform: translateZ(40px);  animation-delay: 3.3s; }
+.h3d-chip--b .h3d-chip-inner { animation-delay: -1.2s; animation-duration: 6s; }
+.h3d-chip--c .h3d-chip-inner { animation-delay: -2.4s; animation-duration: 5.5s; }
+.h3d-chip--d .h3d-chip-inner { animation-delay: -3.1s; animation-duration: 7s; }
+.h3d-chip--e .h3d-chip-inner { animation-delay: -0.6s; animation-duration: 6.5s; }
+
+/* ---------- Sparks ---------- */
+.h3d-spark {
+  position: absolute;
+  top: 66%;
+  left: calc(22% + var(--i) * 9%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  box-shadow: 0 0 8px 2px rgba(232, 185, 49, 0.6);
+  opacity: 0;
+  transform: translateZ(30px);
+  animation: h3d-spark 4.2s ease-out infinite;
+  animation-delay: calc(var(--i) * -0.6s + 2s);
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes h3d-sway {
+  from { transform: rotateY(-7deg) translateY(0); }
+  to   { transform: rotateY(7deg) translateY(-1.5%); }
+}
+@keyframes h3d-breathe {
+  from { opacity: 0.75; transform: scale(0.97); }
+  to   { opacity: 1; transform: scale(1.03); }
+}
+@keyframes h3d-bob {
+  from { transform: translateY(0); }
+  to   { transform: translateY(-10px); }
+}
+@keyframes h3d-draw { to { stroke-dashoffset: 0; } }
+@keyframes h3d-rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes h3d-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes h3d-spark {
+  0%   { opacity: 0; transform: translateZ(30px) translateY(0); }
+  15%  { opacity: 1; }
+  100% { opacity: 0; transform: translateZ(30px) translateY(-140px); }
+}
+
+/* Off screen: freeze everything. */
+.h3d[data-paused='true'] *,
+.h3d[data-paused='true'] { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .h3d *, .h3d { animation: none !important; }
+  .h3d-cables path { stroke-dashoffset: 0; }
+  .h3d-traveller { display: none; }
+}
