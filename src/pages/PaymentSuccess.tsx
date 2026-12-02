@@ -26,7 +26,7 @@ import { trackXapi } from '@/lib/xapi';
 // 'checking'    → we are asking the server (which asks the bank) for the real result
 // 'paid'        → the server confirmed the payment as paid
 // 'unconfirmed' → no confirmation yet (customer left the bank page, or the bank is slow)
-type Phase = 'checking' | 'paid' | 'unconfirmed';
+type Phase = 'checking' | 'paid' | 'unconfirmed' | 'review';
 
 const VERIFY_ATTEMPTS = 6;
 const VERIFY_DELAY_MS = 4000;
@@ -249,6 +249,12 @@ export const PaymentSuccess = () => {
           goFailed('declined');
           return;
         }
+        if (status === 'under_review') {
+          finalizedRef.current = true;
+          setPhase('review');
+          await invalidatePaymentQueries();
+          return;
+        }
         if (attempt < VERIFY_ATTEMPTS - 1) await sleep(VERIFY_DELAY_MS);
       }
 
@@ -371,6 +377,7 @@ export const PaymentSuccess = () => {
   // Not (yet) a confirmed payment → never show the success screen.
   if (phase !== 'paid') {
     const checking = phase === 'checking';
+    const underReview = phase === 'review';
     const retryTarget = payment?.course_id || courseIdParam;
     return (
       <div
@@ -390,11 +397,17 @@ export const PaymentSuccess = () => {
             <h1 className="text-2xl font-bold text-amber-800 dark:text-amber-400 mb-2">
               {checking
                 ? (isRTL ? 'جاري التحقق من الدفع مع البنك...' : 'Verifying your payment with the bank...')
+                : underReview
+                ? (isRTL ? 'دفعتك قيد المراجعة' : 'Your payment is being reviewed')
                 : (isRTL ? 'لم يصلنا تأكيد الدفع من البنك' : 'We have not received a payment confirmation')}
             </h1>
             <p className="text-muted-foreground mb-8">
               {checking
                 ? (isRTL ? 'يرجى عدم إغلاق هذه الصفحة.' : 'Please do not close this page.')
+                : underReview
+                ? (isRTL
+                  ? 'وصلتنا نتيجة ناجحة من صفحة البنك، ويتأكد فريقنا منها مع البنك الآن. ستُفعَّل دورتك فور التأكيد وسيصلك إشعار. لا تدفع مرة أخرى.'
+                  : 'The bank page reported a successful payment and our team is confirming it with the bank now. Your course will be activated once confirmed and you will be notified. Please do not pay again.')
                 : (isRTL
                   ? 'إذا خرجت من صفحة البنك دون إكمال الدفع فلم يتم أي خصم ويمكنك المحاولة من جديد. وإذا تم الخصم من حسابك فسيتم تفعيل الدورة تلقائياً فور وصول تأكيد البنك.'
                   : 'If you left the bank page without completing the payment, you were not charged and can try again. If you were charged, the course will be activated automatically as soon as the bank confirms.')}
@@ -415,7 +428,7 @@ export const PaymentSuccess = () => {
                     <RefreshCw className="h-4 w-4 me-2" />
                     {isRTL ? 'تحقق مرة أخرى' : 'Check again'}
                   </Button>
-                  {retryTarget && (
+                  {retryTarget && !underReview && (
                     <Button variant="outline" className="w-full" onClick={() => navigate(`/checkout/${retryTarget}`)}>
                       {isRTL ? 'إعادة محاولة الدفع' : 'Try the payment again'}
                     </Button>
@@ -462,8 +475,8 @@ export const PaymentSuccess = () => {
               <p className="text-muted-foreground text-base">
                 {isBundle
                   ? (isRTL
-                    ? `تهانينا! تم تأكيد الدفع عبر بوابة البنك وتفعيل كافة مقررات المنصة في حسابك فوراً.`
-                    : 'Congratulations! Your payment has been confirmed and all platform courses are now unlocked in your account.')
+                    ? `تهانينا! تم تأكيد الدفع عبر بوابة البنك وتفعيل كافة مقررات الباقة في حسابك.`
+                    : 'Congratulations! Your payment has been confirmed and all the bundle courses are now unlocked in your account.')
                   : (isRTL 
                     ? 'تهانينا! تم تأكيد الدفع وتفعيل اشتراكك بالدورة بنسبة 100%. يمكنك البدء في الدراسة الآن.'
                     : 'Congratulations! Your payment has been confirmed and course access is 100% active. You can start studying now.'

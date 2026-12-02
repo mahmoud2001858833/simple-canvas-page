@@ -21,7 +21,6 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   processBundleCheckout,
   BundleCheckoutResult,
-  syncBundleToCourses,
 } from "@/services/bundleService";
 
 export interface BundleCheckoutItem {
@@ -71,7 +70,7 @@ export const BundleCheckoutModal = ({
   // State
   const [paymentPlan, setPaymentPlan] = useState<"full" | "monthly">("full");
   const [installmentMonths, setInstallmentMonths] = useState<number>(3); // 2, 3, 4
-  const [paymentMethod, setPaymentMethod] = useState<"online" | "bank_transfer" | "tabby">("online");
+  const [paymentMethod, setPaymentMethod] = useState<"online" | "bank_transfer">("online");
   const [isProcessing, setIsProcessing] = useState(false);
   const [redirectingUrl, setRedirectingUrl] = useState<string | null>(null);
   const [checkoutResult, setCheckoutResult] = useState<BundleCheckoutResult | null>(null);
@@ -122,38 +121,38 @@ export const BundleCheckoutModal = ({
     setIsProcessing(true);
     try {
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-      let resolvedBundleId = bundleId;
 
-      // 1. Ensure custom or missing bundle record exists with a valid UUID
-      if (isCustomBundle || !resolvedBundleId || !uuidRegex.test(resolvedBundleId)) {
-        const { data: newBundle, error: createBundleErr } = await supabase
-          .from("course_bundles")
-          .insert({
-            title: bundleTitle || `Custom Bundle (${courses.length} courses)`,
-            title_ar: bundleTitleAr || `بكج مخصص (${courses.length} مواد)`,
-            price: totalPrice,
-            original_price: originalPrice,
-            discount_percentage: discountPercentage,
-            is_active: false,
-          })
-          .select("id")
-          .single();
-
-        if (createBundleErr) {
-          console.error("Error creating custom bundle record:", createBundleErr);
-        } else if (newBundle) {
-          resolvedBundleId = newBundle.id;
-          const links = courses.map((c, i) => ({
-            bundle_id: resolvedBundleId!,
-            course_id: c.id,
-            sort_order: i + 1,
-          }));
-          await supabase.from("bundle_courses").insert(links);
-        }
-      }
-
-      // 2. Bank Transfer Option: Record pending order and navigate to receipt upload
+      // 1. Bank Transfer Option: Record pending order and navigate to receipt upload.
+      //    (Kept exactly as before: an admin confirms the transfer.)
       if (paymentMethod === "bank_transfer") {
+        let resolvedBundleId = bundleId;
+        if (isCustomBundle || !resolvedBundleId || !uuidRegex.test(resolvedBundleId)) {
+          const { data: newBundle, error: createBundleErr } = await supabase
+            .from("course_bundles")
+            .insert({
+              title: bundleTitle || `Custom Bundle (${courses.length} courses)`,
+              title_ar: bundleTitleAr || `بكج مخصص (${courses.length} مواد)`,
+              price: totalPrice,
+              original_price: originalPrice,
+              discount_percentage: discountPercentage,
+              is_active: false,
+            })
+            .select("id")
+            .single();
+
+          if (createBundleErr) {
+            console.error("Error creating custom bundle record:", createBundleErr);
+          } else if (newBundle) {
+            resolvedBundleId = newBundle.id;
+            const links = courses.map((c, i) => ({
+              bundle_id: resolvedBundleId!,
+              course_id: c.id,
+              sort_order: i + 1,
+            }));
+            await supabase.from("bundle_courses").insert(links);
+          }
+        }
+
         const res = await processBundleCheckout({
           userId: user.id,
           userEmail: user.email,
@@ -192,123 +191,24 @@ export const BundleCheckoutModal = ({
           }
           return;
         }
+        throw new Error(isRTL ? "تعذر إنشاء طلب التحويل البنكي" : "Could not create the bank transfer order");
       }
 
-      // 3. Tabby Option: Split in 4 installments
-      if (paymentMethod === "tabby") {
-        const tabbyToast = toast.loading(isRTL ? "جارٍ تحويلك إلى صفحة تابي (Tabby)..." : "Redirecting to Tabby checkout...");
-
-        // Create tracking request for Tabby so edge function validates price
-        const bundleDisplayTitle = isRTL ? (bundleTitleAr || bundleTitle) : (bundleTitle || bundleTitleAr);
-        let tabbyRequestId: string | null = null;
-        try {
-          const { data: tempReq } = await supabase
-            .from("custom_course_requests")
-            .insert({
-              user_id: user.id,
-              title: bundleDisplayTitle,
-              course_name: bundleDisplayTitle,
-              delivery_method: "recorded",
-              final_price: amountDueToday,
-              estimated_price: amountDueToday,
-              status: "pending",
-              notes: JSON.stringify({
-                is_bundle: true,
-                bundle_id: resolvedBundleId,
-                total_price: totalPrice,
-                course_ids: courses.map((c) => c.id),
-              }),
-            } as any)
-            .select("id")
-            .maybeSingle();
-
-          if (tempReq?.id) tabbyRequestId = tempReq.id;
-        } catch (tErr) {
-          console.warn("Tabby tracking request creation note:", tErr);
-        }
-
-        const { data: tabbyData, error: tabbyErr } = await supabase.functions.invoke("create-tabby-session", {
-          body: {
-            requestId: tabbyRequestId,
-            bundleId: resolvedBundleId,
-            userId: user.id,
-            customerEmail: user.email,
-            customerName: user.user_metadata?.full_name || user.email?.split("@")[0] || "Student",
-            origin: window.location.origin,
-          },
-        });
-
-        toast.dismiss(tabbyToast);
-
-        if (!tabbyErr && tabbyData?.checkout_url) {
-          window.location.href = tabbyData.checkout_url;
-          return;
-        }
-
-        console.warn("Tabby session not initialized, falling back to online bank gateway:", tabbyErr);
-        toast.info(isRTL ? "سيتم توجيهك إلى بوابة الدفع البنكية" : "Redirecting to bank payment gateway");
-      }
-
-      // 4. Online Payment (AlinmaPay): Direct Bank Gateway Redirection
+      // 2. Online Payment (AlinmaPay). The server prices the bundle from the database
+      //    (a student-built bundle from its courses), so only the choice is sent.
       const loadingToast = toast.loading(
         isRTL ? "جارٍ الاتصال ببوابة البنك وتحويلك لصفحة الدفع..." : "Connecting to bank gateway..."
       );
 
-      // Ensure user profile has a valid Latin cardholder name (First & Last name) to satisfy Alinma Bank PG requirement and prevent error 620
-      try {
-        const { data: prof } = await supabase
-          .from("profiles")
-          .select("full_name, full_name_ar, email")
-          .eq("id", user.id)
-          .maybeSingle();
-
-        const currentName = (prof?.full_name || "").trim();
-        const hasLatinLetters = /[a-zA-Z]/.test(currentName);
-        const hasSpace = currentName.includes(" ");
-
-        if (!hasLatinLetters || !hasSpace || currentName.length < 5) {
-          let validName = "";
-          const emailPrefix = (prof?.email || user.email || "").split("@")[0].replace(/[^a-zA-Z0-9]/g, " ").trim();
-          if (emailPrefix && emailPrefix.length >= 3) {
-            const parts = emailPrefix.split(/\s+/).filter(Boolean);
-            if (parts.length >= 2) {
-              validName = `${parts[0]} ${parts[1]}`;
-            } else {
-              validName = `${parts[0]} Student`;
-            }
-          }
-          if (!validName || validName.length < 5) {
-            validName = "Josoor Student";
-          }
-
-          validName = validName
-            .split(/\s+/)
-            .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-            .join(" ");
-
-          await supabase
-            .from("profiles")
-            .update({
-              full_name: validName,
-              full_name_ar: prof?.full_name_ar || (!hasLatinLetters && currentName ? currentName : undefined) || undefined,
-            })
-            .eq("id", user.id);
-        }
-      } catch (profErr) {
-        console.warn("Profile Latin name verification note:", profErr);
-      }
-
-      const bundleDisplayTitle = isRTL ? (bundleTitleAr || bundleTitle) : (bundleTitle || bundleTitleAr);
-      let trackingRequestId: string | null = null;
+      const useCourseList = isCustomBundle || !bundleId || !uuidRegex.test(bundleId);
       let finalRedirectUrl: string | null = null;
 
-      // Save pending bundle checkout to sessionStorage so PaymentSuccess can restore state immediately
       try {
         sessionStorage.setItem(
           "pending_bundle_checkout",
           JSON.stringify({
-            bundleId: resolvedBundleId,
-            bundleTitle: bundleDisplayTitle,
+            bundleId: useCourseList ? null : bundleId,
+            bundleTitle: isRTL ? (bundleTitleAr || bundleTitle) : (bundleTitle || bundleTitleAr),
             amountPaidToday: amountDueToday,
             paymentPlan,
             installmentMonths,
@@ -317,146 +217,15 @@ export const BundleCheckoutModal = ({
         );
       } catch {}
 
-      // 1. Authoritatively create tracking request in custom_course_requests
-      // This is 100% permitted for all authenticated users (students & admins)
-      // and guarantees create-alinma-payment has an authoritative record with exact price and notes.
-      try {
-        const { data: tempReq, error: tempReqErr } = await supabase
-          .from("custom_course_requests")
-          .insert({
-            user_id: user.id,
-            title: bundleDisplayTitle,
-            description: `باقة دورات: ${bundleDisplayTitle}`,
-            delivery_method: "recorded",
-            status: "pending",
-            institution: "Josoor",
-            specialty: "Bundle",
-            course_name: bundleDisplayTitle,
-            doctor_name: "Josoor",
-            academic_year: "Current",
-            section: "A",
-            final_price: amountDueToday,
-            estimated_price: amountDueToday,
-            notes: JSON.stringify({
-              is_bundle: true,
-              bundle_id: resolvedBundleId,
-              bundle_title: bundleDisplayTitle,
-              payment_plan: paymentPlan,
-              installment_months: installmentMonths,
-              total_price: totalPrice,
-              course_ids: courses.map((c) => c.id),
-            }),
-          } as any)
-          .select()
-          .single();
-
-        if (tempReq?.id) {
-          trackingRequestId = tempReq.id;
-        } else {
-          console.warn("Primary tracking request creation note:", tempReqErr);
-          // Minimal fallback insertion
-          const { data: minReq } = await supabase
-            .from("custom_course_requests")
-            .insert({
-              user_id: user.id,
-              title: bundleDisplayTitle || "باقة دورات",
-              delivery_method: "recorded",
-              status: "pending",
-              final_price: amountDueToday,
-              estimated_price: amountDueToday,
-              notes: JSON.stringify({
-                is_bundle: true,
-                bundle_id: resolvedBundleId,
-                bundle_title: bundleDisplayTitle,
-                payment_plan: paymentPlan,
-                installment_months: installmentMonths,
-                course_ids: courses.map((c) => c.id),
-              }),
-            })
-            .select("id")
-            .single();
-          if (minReq?.id) trackingRequestId = minReq.id;
-        }
-      } catch (reqCreateErr) {
-        console.warn("Tracking request exception:", reqCreateErr);
-      }
-
-      // 2. Check if bundle ID genuinely exists in courses table
-      let isCourseInDb = false;
-      try {
-        const { data: cRow } = await supabase
-          .from("courses")
-          .select("id")
-          .eq("id", resolvedBundleId)
-          .maybeSingle();
-        if (cRow?.id) isCourseInDb = true;
-      } catch {}
-
-      // Background sync to courses if user has permissions
-      try {
-        await syncBundleToCourses({
-          id: resolvedBundleId,
-          title: bundleTitle || bundleDisplayTitle,
-          title_ar: bundleTitleAr || bundleDisplayTitle,
-          price: amountDueToday,
-          original_price: totalPrice,
-          is_active: true,
-        });
-      } catch (cErr) {
-        console.warn("Course sync note:", cErr);
-      }
-
-      // Strategy A: Direct Vercel Serverless Function /api/create-bundle-payment
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const accessToken = sessionData?.session?.access_token;
-
-        if (accessToken) {
-          const apiRes = await fetch("/api/create-bundle-payment", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: JSON.stringify({
-              bundleId: resolvedBundleId,
-              bundleTitle: bundleDisplayTitle,
-              bundleTitleAr,
-              amount: amountDueToday,
-              courseIds: courses.map((c) => c.id),
-              paymentPlan,
-              installmentMonths,
-              origin: window.location.origin,
-              requestId: trackingRequestId,
-            }),
-          });
-
-          if (apiRes.ok) {
-            const apiData = await apiRes.json();
-            if (apiData?.redirect_url) {
-              finalRedirectUrl = apiData.redirect_url;
-              if (apiData.request_id) trackingRequestId = apiData.request_id;
-            }
-          } else {
-            console.warn("Vercel /api/create-bundle-payment responded with status:", apiRes.status);
-          }
-        }
-      } catch (apiErr) {
-        console.warn("Vercel /api/create-bundle-payment fetch exception, falling back to direct Edge Function:", apiErr);
-      }
-
-      // Strategy B: Fallback directly to Supabase Edge Function create-alinma-payment
-      if (!finalRedirectUrl) {
+      {
         const { data: bankData, error: bankErr } = await supabase.functions.invoke("create-alinma-payment", {
           body: {
-            requestId: trackingRequestId,
-            bundleId: resolvedBundleId,
-            bundleTitle: bundleDisplayTitle,
+            bundleId: useCourseList ? null : bundleId,
+            courseIds: useCourseList ? courses.map((c) => c.id) : undefined,
+            planType: paymentPlan === "monthly" ? "monthly" : "full",
+            installmentMonths: paymentPlan === "monthly" ? installmentMonths : undefined,
             userId: user.id,
             customerEmail: user.email,
-            amount: amountDueToday,
-            installmentPercent: paymentPlan === "monthly" ? installmentMonths : 100,
-            planType: paymentPlan === "monthly" ? "monthly" : "chapters",
             origin: window.location.origin,
           },
         });
@@ -765,31 +534,6 @@ export const BundleCheckoutModal = ({
                   <CreditCard className="w-5 h-5 text-slate-700 shrink-0" />
                 </div>
 
-                {/* Tabby (Split in 4) */}
-                <div
-                  onClick={() => setPaymentMethod("tabby")}
-                  className={`flex items-center justify-between p-3.5 rounded-2xl border-2 cursor-pointer transition-all ${
-                    paymentMethod === "tabby"
-                      ? "border-emerald-600 bg-emerald-600/5 shadow-sm"
-                      : "border-border hover:border-emerald-500"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <RadioGroupItem value="tabby" id="method-tabby" />
-                    <div>
-                      <Label htmlFor="method-tabby" className="font-bold text-sm cursor-pointer block text-emerald-800">
-                        {isRTL ? "تابي (Tabby) - قسّمها على 4 دفعات" : "Tabby - Split in 4"}
-                      </Label>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {isRTL ? "بدون أي فوائد وبدون أي رسوم تأخير قانونية" : "0% interest, no late fees"}
-                      </p>
-                    </div>
-                  </div>
-                  <Badge className="bg-emerald-600 text-white font-bold text-[10px]">
-                    Tabby
-                  </Badge>
-                </div>
-
                 {/* Bank Transfer */}
                 <div
                   onClick={() => setPaymentMethod("bank_transfer")}
@@ -924,8 +668,6 @@ export const BundleCheckoutModal = ({
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   {paymentMethod === "bank_transfer"
                     ? (isRTL ? `تأكيد الطلب والتحويل بمبلغ ${amountDueToday} ر.س` : `Confirm Order for ${amountDueToday} SAR`)
-                    : paymentMethod === "tabby"
-                    ? (isRTL ? `الانتقال إلى تابي لدفع ${amountDueToday} ر.س` : `Proceed to Tabby for ${amountDueToday} SAR`)
                     : (isRTL ? `الانتقال إلى صفحة البنك للدفع (${amountDueToday} ر.س)` : `Proceed to Bank Payment (${amountDueToday} SAR)`)}
                 </>
               )}

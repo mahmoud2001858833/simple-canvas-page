@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
+import { checkLessonGate } from "../_shared/lessonGate.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -114,6 +115,20 @@ serve(async (req) => {
         if (!hasAccess) {
           return new Response(
             JSON.stringify({ error: "Access denied. Please complete your payment to unlock this course." }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        // Installments unlock whole chapters: same rule as the lesson page.
+        const gate = await checkLessonGate(supabaseAdmin, userId, lesson);
+        if (!gate.allowed) {
+          return new Response(
+            JSON.stringify({
+              error: gate.reason === "expired"
+                ? "Your access period has ended. Please renew to continue."
+                : "This lesson is in a chapter your installment has not unlocked yet.",
+              reason: gate.reason,
+            }),
             { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }

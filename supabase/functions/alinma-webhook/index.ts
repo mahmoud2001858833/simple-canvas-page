@@ -1,5 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { notifyAdminsOfReview } from "../_shared/notifyReview.ts";
+import { amountsMatch, decideGatewaySuccess } from "../_shared/paymentRules.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -396,22 +398,66 @@ serve(async (req) => {
       });
     }
 
-    // Optional strict mode: once you have confirmed AlinmaPay signs its notifications,
-    // set the secret ALINMA_REQUIRE_SIGNED_WEBHOOK=true so that an unsigned (forgeable)
-    // "SUCCESS" can never mark a payment as paid.
-    const requireSignedWebhook =
-      (Deno.env.get("ALINMA_REQUIRE_SIGNED_WEBHOOK") || "").trim().toLowerCase() === "true";
-    if (newStatus === "paid" && payment.status !== "paid" && requireSignedWebhook && !signatureVerified) {
-      console.warn(`Rejected unsigned paid notification for payment ${payment.id}`);
+    // A "success" only activates a course when it is proven by the bank's signature, the exact
+    // amount and the bank's reference for this payment. Anything unproven is never activated and
+    // never thrown away: it waits for an admin under review (and is not auto-expired).
+    const amountOk = amountsMatch(amount, payment.amount);
+    const referenceOk =
+      (!!trackId && String(payment.transaction_id || "") === trackId) ||
+      (!!transactionId && !!payment.tabby_payment_id && String(payment.tabby_payment_id) === transactionId) ||
+      (!!paymentId && !!payment.tabby_payment_id && String(payment.tabby_payment_id) === paymentId);
+
+    if (newStatus === "paid" && payment.status !== "paid") {
+      const { decision, reason } = decideGatewaySuccess({ signatureVerified, amountOk, referenceOk });
+      if (decision === "review") {
+        console.warn(`Payment ${payment.id} success not proven (${reason}); sending to admin review`);
+        await supabase
+          .from("payments")
+          .update({
+            status: "pending",
+            needs_review: true,
+            review_reason: `webhook:${reason}`,
+            review_flagged_at: new Date().toISOString(),
+            notes: [
+              payment.notes,
+              `AlinmaPay webhook success needs review (${reason})`,
+              cardBrand ? `Card: ${cardBrand} ${maskedCard}` : null,
+              authCode ? `Auth: ${authCode}` : null,
+              rrn ? `RRN: ${rrn}` : null,
+            ].filter(Boolean).join(" | "),
+          })
+          .eq("id", payment.id)
+          .in("status", ["pending", "failed"]);
+        await supabase.from("security_audit_logs").insert({
+          user_id: payment.user_id,
+          action_type: "alinma_webhook_needs_review",
+          table_name: "payments",
+          record_id: payment.id,
+          ip_address: clientIP,
+          details: { reason, trackId, paymentId, transactionId, responseCode, result, amount, signatureVerified, amountOk, referenceOk },
+        });
+        if (!payment.needs_review) await notifyAdminsOfReview(supabase, payment, "bank notification");
+        return jsonResponse({ success: true, status: "under_review", payment_id: payment.id });
+      }
+    }
+
+    // Unsigned failures are ignored (anyone can call this endpoint); the payment simply expires
+    // if the bank never confirms it.
+    if (newStatus === "failed" && !signatureVerified) {
       await supabase.from("security_audit_logs").insert({
         user_id: payment.user_id,
-        action_type: "alinma_webhook_unsigned_rejected",
+        action_type: "alinma_webhook_unsigned_failure_ignored",
         table_name: "payments",
         record_id: payment.id,
         ip_address: clientIP,
         details: { trackId, paymentId, transactionId, responseCode, result, amount },
       });
-      return jsonResponse({ success: false, message: "Signature verification failed" }, 401);
+      return jsonResponse({ success: true, status: payment.status, payment_id: payment.id, message: "Unsigned failure ignored" });
+    }
+
+    // Non-terminal notifications change nothing.
+    if (newStatus === "pending") {
+      return jsonResponse({ success: true, status: payment.status, payment_id: payment.id, message: "Non-terminal notification acknowledged" });
     }
 
     // Idempotency: if already paid, ensure enrollment is active and return success
@@ -579,7 +625,7 @@ serve(async (req) => {
           amount: instructorAmount,
           commission_rate: commission,
           status: "pending",
-        }).then(() => {}).catch(() => {});
+        }); // duplicate of the DB trigger's row is rejected by the unique payment_id; the error is ignored
       }
 
       // Trigger NELC xAPI tracking asynchronously
@@ -593,54 +639,9 @@ serve(async (req) => {
       }).catch((e) => console.warn("xAPI track on webhook error:", e));
     }
 
-    // Bundle fulfillment
+    // Bundle courses are unlocked by the database trigger trg_finalize_paid_bundle_payment.
     const instPlan = payment.installment_plan as Record<string, unknown> | null;
-    const isBundlePayment = Boolean(instPlan?.is_bundle || instPlan?.bundle_id || payload.bundleId);
-    const resolvedBundleId = String(instPlan?.bundle_id || payload.bundleId || "").trim();
-
-    if (newStatus === "paid" && isBundlePayment && resolvedBundleId) {
-      console.log(`Processing bundle activation for bundle ${resolvedBundleId}, user ${payment.user_id}`);
-      const { data: bCourses } = await supabase
-        .from("bundle_courses")
-        .select("course_id")
-        .eq("bundle_id", resolvedBundleId);
-
-      if (bCourses && bCourses.length > 0) {
-        for (const item of bCourses) {
-          const { data: existEnr } = await supabase
-            .from("enrollments")
-            .select("id")
-            .eq("user_id", payment.user_id)
-            .eq("course_id", item.course_id)
-            .maybeSingle();
-
-          if (existEnr) {
-            await supabase
-              .from("enrollments")
-              .update({ status: "active", paid_percentage: 100 })
-              .eq("id", existEnr.id);
-          } else {
-            await supabase.from("enrollments").insert({
-              user_id: payment.user_id,
-              course_id: item.course_id,
-              status: "active",
-              paid_percentage: 100,
-            });
-          }
-        }
-      }
-
-      // Record bundle purchase
-      await supabase.from("bundle_purchases").insert({
-        bundle_id: resolvedBundleId,
-        user_id: payment.user_id,
-        payment_id: payment.id,
-        amount_paid: Number(payment.amount || 0),
-        status: "active",
-        purchased_at: new Date().toISOString(),
-      }).then(() => {}).catch((e: unknown) => console.warn("bundle_purchases insert note:", e));
-
-      // Notify student
+    if (newStatus === "paid" && instPlan?.bundle_id) {
       await supabase.from("notifications").insert({
         user_id: payment.user_id,
         title: "Bundle Activated",

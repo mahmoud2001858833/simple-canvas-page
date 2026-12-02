@@ -2,6 +2,8 @@
 // and closes the local payment record as paid / failed.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { amountsMatch } from "../_shared/paymentRules.ts";
+import { notifyAdminsOfReview } from "../_shared/notifyReview.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -33,7 +35,7 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type Outcome = { status: "paid" | "failed" | "unknown"; description: string; raw?: unknown };
+type Outcome = { status: "paid" | "failed" | "unknown" | "review"; description: string; raw?: unknown };
 
 function classify(parsed: Record<string, unknown>): Outcome {
   const result = String(parsed.result || parsed.status || "").toUpperCase();
@@ -103,24 +105,23 @@ async function classifyReturnParams(
   if (failure) return { status: "failed", description: description || "Payment declined" };
   if (!success) return { status: "unknown", description: description || "Inconclusive return status" };
 
-  // The return URL is visible to (and editable by) the customer, so unsigned parameters are
-  // only a hint. Once you have confirmed that AlinmaPay signs the return URL, set the
-  // secret ALINMA_REQUIRE_SIGNED_RETURN=true so an unsigned "SUCCESS" is never accepted.
-  const requireSigned = (Deno.env.get("ALINMA_REQUIRE_SIGNED_RETURN") || "").trim().toLowerCase() === "true";
-  if (requireSigned && !signature) {
-    return { status: "unknown", description: "Unsigned return parameters are not accepted" };
-  }
-
-  // When the gateway signs the return, the signature must verify.
+  // The return URL is visible to (and editable by) the customer: a "success" there only counts
+  // when the bank's signature verifies. An unsigned success is not activated and not discarded;
+  // it goes to an admin under review.
   const merchantKey = (Deno.env.get("ALINMA_MERCHANT_KEY") || "").trim();
-  if (signature && merchantKey && (gatewayTxn || trackId)) {
-    const expected = await sha256Hex(
-      `${gatewayTxn || trackId}|${merchantKey}|${code}|${Number(payment.amount).toFixed(2)}`,
-    );
-    if (expected.toLowerCase() !== signature.toLowerCase()) {
-      console.warn("Return signature mismatch — ignoring return params");
-      return { status: "unknown", description: "Return signature mismatch" };
-    }
+  if (!signature || !merchantKey || !(gatewayTxn || trackId)) {
+    return { status: "review", description: "Unsigned success on the return page" };
+  }
+  const expected = await sha256Hex(
+    `${gatewayTxn || trackId}|${merchantKey}|${code}|${Number(payment.amount).toFixed(2)}`,
+  );
+  if (expected.toLowerCase() !== signature.toLowerCase()) {
+    console.warn("Return signature mismatch — ignoring return params");
+    return { status: "unknown", description: "Return signature mismatch" };
+  }
+  const returnedAmount = get("amount", "amt", "transactionAmount");
+  if (returnedAmount && !amountsMatch(returnedAmount, payment.amount)) {
+    return { status: "review", description: "Returned amount differs from the payment" };
   }
 
   return { status: "paid", description: description || "Payment successful (gateway return)" };
@@ -256,14 +257,15 @@ serve(async (req) => {
 
     const { data: payment } = await admin
       .from("payments")
-      .select("id, user_id, course_id, amount, status, transaction_id, tabby_payment_id, payment_method")
+      .select("id, user_id, course_id, amount, status, notes, needs_review, transaction_id, tabby_payment_id, payment_method")
       .eq("id", paymentId)
       .maybeSingle();
 
     if (!payment) return json({ error: "Payment not found" }, 404);
     if (payment.user_id !== user.id && !isAdmin) return json({ error: "Forbidden" }, 403);
 
-    if (payment.status !== "pending") {
+    const autoFailed = payment.status === "failed" && /Auto-failed: no confirmation/.test(String(payment.notes || ""));
+    if (payment.status !== "pending" && !autoFailed) {
       return json({ success: true, status: payment.status, already_processed: true });
     }
 
@@ -291,7 +293,36 @@ serve(async (req) => {
     // There is intentionally NO flag that lets the caller force "paid": a customer who comes
     // back from (or simply leaves) the bank page is not proof that money was received.
     if (outcome.status === "unknown") {
-      return json({ success: true, status: "pending", details: outcome.description || "Awaiting gateway confirmation" });
+      if (payment.needs_review) {
+        return json({ success: true, status: "under_review", details: "Waiting for an admin to confirm with the bank" });
+      }
+      return json({ success: true, status: autoFailed ? "failed" : "pending", details: outcome.description || "Awaiting gateway confirmation" });
+    }
+
+    if (outcome.status === "review") {
+      if (payment.needs_review) {
+        return json({ success: true, status: "under_review", details: outcome.description });
+      }
+      await admin
+        .from("payments")
+        .update({
+          status: "pending",
+          needs_review: true,
+          review_reason: "return_page:unsigned_success",
+          review_flagged_at: new Date().toISOString(),
+          notes: `${payment.notes ? `${payment.notes} | ` : ""}Return page reported success without bank signature — needs review`,
+        })
+        .eq("id", payment.id)
+        .in("status", ["pending", "failed"]);
+      await admin.from("security_audit_logs").insert({
+        user_id: payment.user_id,
+        action_type: "alinma_return_needs_review",
+        table_name: "payments",
+        record_id: payment.id,
+        details: { description: outcome.description },
+      });
+      await notifyAdminsOfReview(admin, payment, "return page");
+      return json({ success: true, status: "under_review", details: outcome.description });
     }
 
     // Only close a payment that is still pending, so we never overwrite a result the bank
@@ -304,7 +335,7 @@ serve(async (req) => {
         notes: `AlinmaPay: ${outcome.description}`,
       })
       .eq("id", payment.id)
-      .eq("status", "pending")
+      .in("status", autoFailed ? ["pending", "failed"] : ["pending"])
       .select("id");
 
     if (updErr) {
