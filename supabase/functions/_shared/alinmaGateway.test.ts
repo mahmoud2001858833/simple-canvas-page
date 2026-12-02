@@ -103,3 +103,24 @@ Deno.test("audit log copy drops credentials", () => {
   const cleaned = safeForLog({ terminalId: "T1", password: "P1", signature: "abc", nested: { Password: "x", ok: 1 } }) as Record<string, unknown>;
   assertEquals(cleaned, { terminalId: "T1", nested: { ok: 1 } });
 });
+
+Deno.test("inquiry falls through HTML error pages to the shape the bank accepts", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const b = JSON.parse(String(init?.body));
+    bodies.push(b);
+    if (b.paymentType === "10") {
+      return new Response("<html><head><title>Alinma Pay Error</title><script>x()</script></head><body><p>Invalid request</p></body></html>", { status: 200 });
+    }
+    return new Response(JSON.stringify(success), { status: 200 });
+  }) as typeof fetch;
+  const r = await inquireAlinma({
+    baseUrl: "https://pg.alinmapay.com.sa", terminalId: "T1", password: "P1", merchantKey: KEY, merchantIp: "1.1.1.1",
+    orderId: payment.transaction_id, bankTransactionId: payment.tabby_payment_id, amount: 1, payment, fetchImpl,
+  });
+  assertEquals(r.verdict.status, "paid");
+  assertEquals(bodies.length, 2);
+  const raw = r.raw as { variant: string; attempts: { page?: string }[] };
+  assertEquals(raw.variant, "reference_numeric_type");
+  assertEquals(raw.attempts[0].page, "[Alinma Pay Error] Alinma Pay Error Invalid request");
+});

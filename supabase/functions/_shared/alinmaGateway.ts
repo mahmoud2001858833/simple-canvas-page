@@ -143,7 +143,7 @@ export async function inquireAlinma(input: {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sigInput));
   const signature = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  const body: Record<string, unknown> = {
+  const base: Record<string, unknown> = {
     terminalId: input.terminalId,
     password: input.password,
     signature,
@@ -154,34 +154,73 @@ export async function inquireAlinma(input: {
     customer: { billingAddressCountry: "SA" },
     merchantIp: input.merchantIp,
   };
-  if (input.bankTransactionId) body.referenceId = input.bankTransactionId;
+  const ref = input.bankTransactionId ? { referenceId: input.bankTransactionId } : {};
+  const txn = input.bankTransactionId ? { transactionId: input.bankTransactionId } : {};
+  // The bank has not published the inquiry format; these are the known shapes, tried in order
+  // until one gets a JSON answer. Each attempt is returned for the audit log.
+  const variants: [string, Record<string, unknown>][] = [
+    ["reference", { ...base, ...ref }],
+    ["reference_numeric_type", { ...base, ...ref, paymentType: 10 }],
+    ["transaction_id", { ...base, ...txn }],
+    ["reference_and_transaction_id", { ...base, ...ref, ...txn }],
+    ["like_purchase", {
+      ...base, ...ref, ...txn,
+      paymentType: 10,
+      country: "SA",
+      customerIp: input.merchantIp,
+      customer: { cardHolderName: "Josoor Student", customerEmail: "", billingAddressStreet: "", billingAddressCountry: "SA" },
+    }],
+  ];
 
   const empty: BankVerdict = { status: "unknown", description: "", orderId: "", transactionId: "", amount: "", responseCode: "", result: "" };
-  try {
-    const resp = await (input.fetchImpl || fetch)(`${input.baseUrl}/Transactions/v2/payments/pay-request`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
-    });
-    const text = await resp.text();
-    let raw: unknown = text.slice(0, 2000);
+  const attempts: Record<string, unknown>[] = [];
+  let lastStatus = 0;
+  for (const [name, body] of variants) {
     try {
-      raw = JSON.parse(text);
-    } catch { /* keep text */ }
-    if (!raw || typeof raw !== "object") {
-      return { verdict: { ...empty, description: `Inquiry HTTP ${resp.status}` }, httpStatus: resp.status, raw };
+      const resp = await (input.fetchImpl || fetch)(`${input.baseUrl}/Transactions/v2/payments/pay-request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      lastStatus = resp.status;
+      const text = await resp.text();
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch { /* not JSON */ }
+      if (!parsed || typeof parsed !== "object") {
+        attempts.push({ variant: name, http: resp.status, page: describeHtml(text) });
+        continue;
+      }
+      attempts.push({ variant: name, http: resp.status, json: true });
+      // The answer is about the original purchase; an echo of the inquiry itself proves nothing.
+      const msg = parsed as Record<string, unknown>;
+      const verdict = readBankMessage(msg, input.payment);
+      const answeredType = pick(msg, "paymentType");
+      const raw = { variant: name, answer: msg, attempts };
+      if (verdict.status === "paid" && answeredType && !["1", "5", "15"].includes(answeredType)) {
+        return { verdict: { ...verdict, status: "unknown", description: `Inquiry answered with paymentType ${answeredType}` }, httpStatus: resp.status, raw };
+      }
+      return { verdict, httpStatus: resp.status, raw };
+    } catch (e) {
+      attempts.push({ variant: name, error: e instanceof Error ? e.message : String(e) });
     }
-    // The answer is about the original purchase; an echo of the inquiry itself proves nothing.
-    const msg = raw as Record<string, unknown>;
-    const verdict = readBankMessage(msg, input.payment);
-    const answeredType = pick(msg, "paymentType");
-    if (verdict.status === "paid" && answeredType && !["1", "5", "15"].includes(answeredType)) {
-      return { verdict: { ...verdict, status: "unknown", description: `Inquiry answered with paymentType ${answeredType}` }, httpStatus: resp.status, raw };
-    }
-    return { verdict, httpStatus: resp.status, raw };
-  } catch (e) {
-    return { verdict: { ...empty, description: `Inquiry error: ${e instanceof Error ? e.message : e}` }, httpStatus: 0, raw: null };
   }
+  return { verdict: { ...empty, description: `No JSON answer from bank (HTTP ${lastStatus})` }, httpStatus: lastStatus, raw: { attempts } };
+}
+
+/** Title and readable text of an HTML error page (scripts and styles removed). */
+export function describeHtml(text: string): string {
+  const title = (text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "").trim();
+  const body = text
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${title ? `[${title}] ` : ""}${body}`.slice(0, 700);
 }
 
 /** Drops credentials and caps the size before a bank message is stored in the audit log. */
