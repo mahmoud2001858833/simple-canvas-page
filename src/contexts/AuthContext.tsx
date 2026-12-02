@@ -25,7 +25,7 @@ interface AuthContextType {
   loading: boolean;
   authReady: boolean;
   authTimeout: boolean;
-  signUp: (email: string, password: string, fullName: string, role: UserRole, phone?: string) => Promise<{ error: Error | null; selectedRole: UserRole | null }>;
+  signUp: (email: string, password: string, fullName: string, role: UserRole, phone?: string, extraMetadata?: Record<string, unknown>) => Promise<{ error: Error | null; selectedRole: UserRole | null }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null; data: { user: User; role: UserRole } | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -421,7 +421,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [user?.id, queryClient]);
 
 
-  const signUp = async (email: string, password: string, fullName: string, selectedRole: UserRole, phone?: string) => {
+  const signUp = async (email: string, password: string, fullName: string, selectedRole: UserRole, phone?: string, extraMetadata?: Record<string, unknown>) => {
     try {
       const { data, error } = await supabase.auth.signUp({
         email,
@@ -429,6 +429,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         options: {
           emailRedirectTo: `${window.location.origin}/login`,
           data: {
+            ...extraMetadata,
             full_name: fullName,
             role: selectedRole,
             phone: phone,

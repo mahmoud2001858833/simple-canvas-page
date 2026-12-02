@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { parseTeacherStore } from '@/lib/teacherLifecycleService';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -133,12 +134,7 @@ export const ComprehensiveUsersHub = () => {
         const role = isTeacher ? 'instructor' : 'student';
 
         // Parse teacher metadata / certificates if available
-        let teacherData: any = {};
-        if (p.teaching_experience_details) {
-          try {
-            teacherData = JSON.parse(p.teaching_experience_details);
-          } catch {}
-        }
+        const teacherData: any = parseTeacherStore(p.teaching_experience_details);
 
         return {
           ...p,

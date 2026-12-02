@@ -299,13 +299,66 @@ export interface TeacherCertificate {
   uploaded_at: string;
 }
 
+/** What the teacher entered when they first registered, kept for the admin. */
+export interface TeacherSignupInfo {
+  source: 'join_page' | 'signup_page';
+  specialty?: string;
+  academic_degree?: string;
+  teaching_year?: string;
+  teaching_years?: string;
+  bio?: string;
+  payout_preference?: {
+    type: PayoutType;
+    percentage_rate: number | null;
+    fixed_amount: number | null;
+    wants_custom_offer: boolean;
+    notes: string;
+  };
+  signed_name?: string;
+  certificate_titles?: string[];
+  submitted_at: string;
+}
+
 export interface TeacherCloudStore {
+  /** The teacher's own "experience details" text (same column as this store). */
+  experience_details?: string;
+  signup?: TeacherSignupInfo;
   onboarding_status?: OnboardingStatus;
   bank?: TeacherBankDetails;
   payout?: TeacherPayoutSettings;
   contract?: TeacherContract;
   certificates?: TeacherCertificate[];
   updated_at?: string;
+}
+
+const STATUS_ORDER: OnboardingStatus[] = ['registered', 'bank_submitted', 'policy_signed', 'payout_selected', 'active'];
+
+/** Onboarding status only moves forward, whatever order the steps are saved in. */
+function laterStatus(current?: OnboardingStatus, next?: OnboardingStatus): OnboardingStatus {
+  const a = current ? STATUS_ORDER.indexOf(current) : -1;
+  const b = next ? STATUS_ORDER.indexOf(next) : -1;
+  return STATUS_ORDER[Math.max(a, b, 0)];
+}
+
+/**
+ * profiles.teaching_experience_details holds the teacher store as JSON, but older rows and
+ * the profile wizard used it for plain experience text. Read both without losing either.
+ */
+export function parseTeacherStore(raw: unknown): TeacherCloudStore {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw as TeacherCloudStore;
+  const text = String(raw);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as TeacherCloudStore;
+  } catch {
+    // plain text
+  }
+  return { experience_details: text };
+}
+
+export function getTeacherExperienceText(raw: unknown): string {
+  return parseTeacherStore(raw).experience_details || '';
 }
 
 export async function syncTeacherDataToCloud(
@@ -322,19 +375,13 @@ export async function syncTeacherDataToCloud(
       .eq('id', teacherId)
       .maybeSingle();
 
-    if (prof?.teaching_experience_details) {
-      try {
-        currentStore = JSON.parse(prof.teaching_experience_details);
-      } catch {
-        currentStore = {};
-      }
-    }
+    currentStore = parseTeacherStore(prof?.teaching_experience_details);
   } catch {
     // ignore
   }
 
   // Also check platform_settings
-  if (!currentStore.bank && !currentStore.payout) {
+  if (!currentStore.bank && !currentStore.payout && !currentStore.contract) {
     try {
       const { data: setting } = await supabase
         .from('platform_settings')
@@ -343,7 +390,7 @@ export async function syncTeacherDataToCloud(
         .maybeSingle();
       if (setting?.value) {
         try {
-          currentStore = JSON.parse(setting.value);
+          currentStore = { ...JSON.parse(setting.value), ...currentStore };
         } catch {}
       }
     } catch {}
@@ -355,7 +402,8 @@ export async function syncTeacherDataToCloud(
     bank: partial.bank ? { ...currentStore.bank, ...partial.bank } : currentStore.bank,
     payout: partial.payout ? { ...currentStore.payout, ...partial.payout } : currentStore.payout,
     contract: partial.contract ? { ...currentStore.contract, ...partial.contract } : currentStore.contract,
-    onboarding_status: partial.onboarding_status || currentStore.onboarding_status || 'registered',
+    signup: partial.signup ? { ...currentStore.signup, ...partial.signup } : currentStore.signup,
+    onboarding_status: laterStatus(currentStore.onboarding_status, partial.onboarding_status),
     updated_at: new Date().toISOString(),
   };
 
@@ -416,13 +464,9 @@ export async function getTeacherDataFromCloud(teacherId: string): Promise<Teache
       .eq('id', teacherId)
       .maybeSingle();
 
-    if (prof?.teaching_experience_details) {
-      try {
-        const parsed = JSON.parse(prof.teaching_experience_details);
-        if (parsed && (parsed.bank || parsed.payout || parsed.contract)) {
-          return parsed;
-        }
-      } catch {}
+    const parsed = parseTeacherStore(prof?.teaching_experience_details);
+    if (parsed.bank || parsed.payout || parsed.contract || parsed.signup || parsed.certificates) {
+      return parsed;
     }
   } catch {}
 
@@ -526,12 +570,14 @@ export async function getTeacherLifecycleProfile(userId: string): Promise<Teache
 export async function upsertTeacherLifecycleProfile(
   profile: Partial<TeacherProfile> & { id: string }
 ): Promise<TeacherProfile> {
+  // Only overwrite what the caller gave; name/email/bio fall back to what is already saved.
+  const existing = await getTeacherLifecycleProfile(profile.id).catch(() => null);
   const payload = {
     id: profile.id,
-    full_name: profile.full_name || 'معلم جسوركم',
-    email: profile.email || '',
-    bio: profile.bio || '',
-    onboarding_status: profile.onboarding_status || 'registered',
+    full_name: profile.full_name || existing?.full_name || 'معلم جسوركم',
+    email: profile.email || existing?.email || '',
+    bio: profile.bio ?? existing?.bio ?? '',
+    onboarding_status: laterStatus(existing?.onboarding_status, profile.onboarding_status),
     updated_at: new Date().toISOString(),
   };
 
@@ -647,15 +693,14 @@ export async function setBankVerificationByAdmin(
 // Digital Contract Signing & PDF Generation
 // ====================================================================
 
-export async function signTeacherPolicyContract(params: {
+/** The signed contract as a PDF. Rebuilt from the saved signature, so the admin can download it any time. */
+export function buildTeacherContractPdf(p: {
   teacherId: string;
   signedName: string;
   signedEmail: string;
+  signedAt: string;
   ipAddress?: string;
-}): Promise<{ contract: TeacherContract; pdfBlobUrl: string }> {
-  const signedAt = new Date().toISOString();
-  
-  // 1. Generate Signed PDF via jsPDF
+}): Blob {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -668,7 +713,7 @@ export async function signTeacherPolicyContract(params: {
 
   doc.setTextColor(212, 175, 55); // Josoorcom Gold
   doc.setFontSize(22);
-  doc.text('JOSCORCOM ENTERPRISE', 105, 18, { align: 'center' });
+  doc.text('JOSOORCOM', 105, 18, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(12);
@@ -681,10 +726,10 @@ export async function signTeacherPolicyContract(params: {
 
   doc.setFontSize(10);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Agreement Reference: JOS-CTR-${Date.now()}`, 15, 58);
+  doc.text(`Agreement Reference: JOS-CTR-${new Date(p.signedAt).getTime()}`, 15, 58);
   doc.text(`Policy Version: v1.0 (Enterprise Academic Standard)`, 15, 64);
-  doc.text(`Signed At (UTC): ${signedAt}`, 15, 70);
-  doc.text(`IP Address Record: ${params.ipAddress || 'Verified Digital Client'}`, 15, 76);
+  doc.text(`Signed At (UTC): ${p.signedAt}`, 15, 70);
+  doc.text(`IP Address Record: ${p.ipAddress || 'Verified Digital Client'}`, 15, 76);
 
   doc.setDrawColor(226, 232, 240);
   doc.line(15, 82, 195, 82);
@@ -724,9 +769,9 @@ export async function signTeacherPolicyContract(params: {
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
-  doc.text(`Signed Full Name: ${params.signedName}`, 20, y + 23);
-  doc.text(`Registered Email: ${params.signedEmail}`, 20, y + 30);
-  doc.text(`Digital Fingerprint: SHA256-${Math.random().toString(36).substring(2, 10).toUpperCase()}-CONFIRMED`, 20, y + 37);
+  doc.text(`Signed Full Name: ${p.signedName}`, 20, y + 23);
+  doc.text(`Registered Email: ${p.signedEmail}`, 20, y + 30);
+  doc.text(`Teacher ID: ${p.teacherId}`, 20, y + 37);
   doc.text(`Platform Seal: JOS-LEGAL-STAMP-APPROVED`, 20, y + 44);
 
   // Footer
@@ -734,7 +779,17 @@ export async function signTeacherPolicyContract(params: {
   doc.setTextColor(148, 163, 184);
   doc.text('Josoorcom Academic Platform - All rights reserved. Generated via secure digital execution.', 105, 287, { align: 'center' });
 
-  const pdfBlob = doc.output('blob');
+  return doc.output('blob');
+}
+
+export async function signTeacherPolicyContract(params: {
+  teacherId: string;
+  signedName: string;
+  signedEmail: string;
+  ipAddress?: string;
+}): Promise<{ contract: TeacherContract; pdfBlobUrl: string }> {
+  const signedAt = new Date().toISOString();
+  const pdfBlob = buildTeacherContractPdf({ ...params, signedAt });
   const pdfBlobUrl = URL.createObjectURL(pdfBlob);
 
   const contractObj: TeacherContract = {

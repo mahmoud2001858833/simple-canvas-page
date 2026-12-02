@@ -13,11 +13,17 @@ import { supabase } from '@/integrations/supabase/client';
 import { normalizeEmail } from '@/lib/email';
 import {
   DEFAULT_TEACHER_POLICIES,
+  addTeacherCertificate,
+  getTeacherCertificates,
   getTeacherContract,
   requestPayoutModel,
+  sendLifecycleEmail,
   signTeacherPolicyContract,
+  syncTeacherDataToCloud,
+  upsertTeacherLifecycleProfile,
   type PayoutType,
 } from '@/lib/teacherLifecycleService';
+import { clearPendingCertificates, takePendingCertificates } from '@/lib/pendingTeacherFiles';
 
 export const TEACHER_JOIN_POLICY_VERSION = 'v1.0';
 export const DEFAULT_PERCENTAGE_RATE = 80;
@@ -55,6 +61,15 @@ interface TeacherJoinMetadata {
     accepted_at: string;
     policy_ids: string[];
   };
+  finalized_at?: string;
+}
+
+/** What the regular signup page (/signup, instructor role) collects beyond name, email and phone. */
+export interface TeacherSignupMetadata {
+  specialty: string;
+  academic_degree: string;
+  teaching_year: string;
+  certificate_titles: string[];
   finalized_at?: string;
 }
 
@@ -121,54 +136,130 @@ export async function submitTeacherJoin(form: TeacherJoinForm): Promise<TeacherJ
 const inFlight = new Set<string>();
 
 /**
- * Writes the answers saved at signup into the teacher tables. Safe to call on
- * every dashboard visit: it does nothing once the join is finalized.
+ * Writes what a new teacher entered at signup into the teacher tables and profile.
+ * Before the email is confirmed there is no session, so both signup pages park the
+ * answers in the account's metadata and this runs on the first signed-in dashboard
+ * visit. Safe to call every visit: each part runs once.
  */
 export async function finalizePendingTeacherJoin(user: User): Promise<boolean> {
-  const join = user.user_metadata?.teacher_join as TeacherJoinMetadata | undefined;
-  if (!join || join.finalized_at || inFlight.has(user.id)) return false;
+  if (inFlight.has(user.id)) return false;
   inFlight.add(user.id);
-
   try {
-    const fullName = (user.user_metadata?.full_name as string) || join.contract.signed_name;
-    const email = user.email || '';
-
-    const profileUpdate: Record<string, string> = {};
-    if (join.specialty) profileUpdate.specialty = join.specialty;
-    if (join.bio) profileUpdate.bio = join.bio;
-    if (join.teaching_years) profileUpdate.teaching_year = join.teaching_years;
-    if (Object.keys(profileUpdate).length > 0) {
-      await supabase.from('profiles').update(profileUpdate as never).eq('id', user.id);
-    }
-
-    const existingContract = await getTeacherContract(user.id);
-    if (!existingContract) {
-      await signTeacherPolicyContract({
-        teacherId: user.id,
-        signedName: join.contract.signed_name || fullName,
-        signedEmail: email,
-      });
-    }
-
-    const notes = [
-      join.payout.wants_custom_offer ? 'المعلم يطلب عرضاً مخصصاً (من صفحة الانضمام).' : '',
-      join.payout.notes,
-    ]
-      .filter(Boolean)
-      .join(' — ');
-    await requestPayoutModel({
-      teacherId: user.id,
-      requestedType: join.payout.type,
-      percentageRate: join.payout.percentage_rate ?? undefined,
-      fixedAmount: join.payout.fixed_amount ?? undefined,
-      notes,
-    });
-
-    await supabase.auth.updateUser({
-      data: { teacher_join: { ...join, finalized_at: new Date().toISOString() } },
-    });
-    return true;
+    // Metadata on the cached user can be stale; read the account as it is now.
+    const { data } = await supabase.auth.getUser();
+    if (data.user?.id === user.id) user = data.user;
+    const joined = await finalizeJoinPage(user);
+    const signedUp = await finalizeSignupPage(user);
+    return joined || signedUp;
   } finally {
     inFlight.delete(user.id);
   }
+}
+
+async function finalizeJoinPage(user: User): Promise<boolean> {
+  const join = user.user_metadata?.teacher_join as TeacherJoinMetadata | undefined;
+  if (!join || join.finalized_at) return false;
+
+  const fullName = (user.user_metadata?.full_name as string) || join.contract.signed_name;
+  const email = user.email || '';
+
+  const profileUpdate: Record<string, string> = {};
+  if (join.specialty) profileUpdate.specialty = join.specialty;
+  if (join.bio) profileUpdate.bio = join.bio;
+  if (join.teaching_years) profileUpdate.teaching_experience_years = join.teaching_years;
+  if (Object.keys(profileUpdate).length > 0) {
+    await supabase.from('profiles').update(profileUpdate as never).eq('id', user.id);
+  }
+
+  await upsertTeacherLifecycleProfile({ id: user.id, full_name: fullName, email, bio: join.bio || undefined });
+  await syncTeacherDataToCloud(user.id, {
+    signup: {
+      source: 'join_page',
+      specialty: join.specialty,
+      teaching_years: join.teaching_years,
+      bio: join.bio,
+      payout_preference: join.payout,
+      signed_name: join.contract.signed_name,
+      submitted_at: join.contract.accepted_at,
+    },
+  });
+
+  const existingContract = await getTeacherContract(user.id);
+  if (!existingContract) {
+    await signTeacherPolicyContract({
+      teacherId: user.id,
+      signedName: join.contract.signed_name || fullName,
+      signedEmail: email,
+    });
+  }
+
+  const notes = [
+    join.payout.wants_custom_offer ? 'المعلم يطلب عرضاً مخصصاً (من صفحة الانضمام).' : '',
+    join.payout.notes,
+  ]
+    .filter(Boolean)
+    .join(' — ');
+  await requestPayoutModel({
+    teacherId: user.id,
+    requestedType: join.payout.type,
+    percentageRate: join.payout.percentage_rate ?? undefined,
+    fixedAmount: join.payout.fixed_amount ?? undefined,
+    notes,
+  });
+
+  await sendLifecycleEmail({ type: 'teacher_welcome', toEmail: email, toName: fullName }).catch(() => {});
+  await supabase.auth.updateUser({
+    data: { teacher_join: { ...join, finalized_at: new Date().toISOString() } },
+  });
+  return true;
+}
+
+async function finalizeSignupPage(user: User): Promise<boolean> {
+  const signup = user.user_metadata?.teacher_signup as TeacherSignupMetadata | undefined;
+  if (!signup || signup.finalized_at) return false;
+
+  const fullName = (user.user_metadata?.full_name as string) || '';
+  const email = user.email || '';
+
+  const profileUpdate: Record<string, string> = {};
+  if (signup.specialty) profileUpdate.specialty = signup.specialty;
+  if (signup.academic_degree) profileUpdate.academic_degree = signup.academic_degree;
+  if (signup.teaching_year) profileUpdate.teaching_year = signup.teaching_year;
+  if (Object.keys(profileUpdate).length > 0) {
+    await supabase.from('profiles').update(profileUpdate as never).eq('id', user.id);
+  }
+
+  await upsertTeacherLifecycleProfile({ id: user.id, full_name: fullName, email, onboarding_status: 'registered' });
+  await syncTeacherDataToCloud(user.id, {
+    signup: {
+      source: 'signup_page',
+      specialty: signup.specialty,
+      academic_degree: signup.academic_degree,
+      teaching_year: signup.teaching_year,
+      certificate_titles: signup.certificate_titles,
+      submitted_at: user.created_at,
+    },
+  });
+
+  // Certificate files picked at signup are waiting on this device.
+  const pending = email ? await takePendingCertificates(email) : [];
+  if (pending.length > 0) {
+    const saved = new Set((await getTeacherCertificates(user.id)).map((c) => c.file_name));
+    for (const cert of pending) {
+      if (saved.has(cert.fileName)) continue;
+      await addTeacherCertificate(user.id, {
+        title: cert.title,
+        file_url: cert.fileData,
+        file_name: cert.fileName,
+        file_size: cert.fileSize,
+      });
+    }
+    await clearPendingCertificates(email);
+  }
+
+  await sendLifecycleEmail({ type: 'teacher_welcome', toEmail: email, toName: fullName }).catch(() => {});
+  await supabase.auth.updateUser({
+    data: { teacher_signup: { ...signup, finalized_at: new Date().toISOString() } },
+  });
+  return true;
 }
