@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
+import { checkLessonGate } from "../_shared/lessonGate.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -345,7 +346,7 @@ serve(async (req) => {
     // 3. Fetch lesson data
     const { data: lesson, error: lessonError } = await supabase
       .from("lessons")
-      .select("id, course_id, video_url, video_url_480p, video_url_720p, video_url_1080p, is_preview")
+      .select("id, course_id, chapter_id, video_url, video_url_480p, video_url_720p, video_url_1080p, is_preview")
       .eq("id", lessonId)
       .single();
 
@@ -384,18 +385,32 @@ serve(async (req) => {
       isPrivileged = !!ownedCourse;
     }
 
-    // If not privileged and not preview, check enrollment
+    // If not privileged and not preview: paid, active access (same check as the lesson page)
+    // and the lesson's chapter must be unlocked by what was paid.
     if (!isPrivileged && !lesson.is_preview) {
-      const { data: enrollment } = await supabase
-        .from("enrollments")
-        .select("status")
-        .eq("user_id", userData.user.id)
-        .eq("course_id", lesson.course_id)
-        .single();
-
-      if (!enrollment || enrollment.status !== "active") {
-        console.error("[get-bunny-video-url] User not enrolled");
+      const { data: hasAccess, error: accessError } = await supabase.rpc("user_has_course_access", {
+        _user_id: userData.user.id,
+        _course_id: lesson.course_id,
+      });
+      if (accessError) {
+        console.error("[get-bunny-video-url] Access check error:", accessError);
+        return new Response(JSON.stringify({ error: "Failed to verify course access" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      if (!hasAccess) {
         return new Response(JSON.stringify({ error: "Access denied - Enrollment required" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const gate = await checkLessonGate(supabase, userData.user.id, lesson);
+      if (!gate.allowed) {
+        return new Response(JSON.stringify({
+          error: gate.reason === "expired" ? "Access period ended" : "Chapter not unlocked by your installment",
+          reason: gate.reason,
+        }), {
           status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });

@@ -641,7 +641,21 @@ export const PaymentsManagement = () => {
                   <TableCell>
                     <Badge variant="outline">{getMethodLabel(payment.payment_method)}</Badge>
                   </TableCell>
-                  <TableCell>{getStatusBadge(payment.status)}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1">
+                      {getStatusBadge(payment.status)}
+                      {payment.needs_review && payment.status === 'pending' && (
+                        <Badge
+                          variant="outline"
+                          className="border-warning text-warning w-fit whitespace-nowrap"
+                          title={payment.review_reason || undefined}
+                        >
+                          <AlertTriangle className="w-3 h-3 me-1" />
+                          {language === 'ar' ? 'بحاجة لمراجعة: تحقّق من بوابة البنك قبل التأكيد' : 'Needs review: check the bank portal first'}
+                        </Badge>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-muted-foreground">
                     {format(new Date(payment.created_at), 'd MMM yyyy', {
                       locale: language === 'ar' ? ar : enUS,

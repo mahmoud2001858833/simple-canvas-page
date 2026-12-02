@@ -1,5 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  isAllowedBundleMonths,
+  isAllowedInstallmentPercent,
+  monthlyInstallmentAmount,
+  priceCustomBundle,
+  sanitizeCardholderName,
+} from "../_shared/paymentRules.ts";
+
+const ALLOWED_ORIGIN = /^https:\/\/(www\.)?josoorcom\.com$|^https:\/\/[a-z0-9-]+\.vercel\.app$|^http:\/\/localhost(:\d+)?$/i;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,11 +50,6 @@ function ascii(v: unknown, fallback = ""): string {
     .replace(/\s+/g, " ")
     .trim();
   return cleaned || fallback;
-}
-
-function safeText(v: unknown, fallback: string, maxLen: number): string {
-  const cleaned = ascii(v, fallback).slice(0, maxLen).trim();
-  return /[A-Za-z0-9]/.test(cleaned) ? cleaned : fallback;
 }
 
 function safeEmail(v: unknown, fallback = "customer@example.com"): string {
@@ -91,20 +95,25 @@ serve(async (req) => {
     const body = await req.json().catch(() => null);
     if (!body) return json({ error: "Invalid request body" }, 400);
 
-    const { amount, courseId, requestId, bundleId, bundleTitle, userId, customerEmail, couponCode, installmentPercent, planType } =
+    // Prices are always computed here from the database; a client "amount" is ignored.
+    const { courseId, requestId, bundleId, courseIds, installmentMonths, userId, customerEmail, couponCode, installmentPercent, planType } =
       body as Record<string, unknown>;
     const uid = String(userId || "").trim();
     const cid = typeof courseId === "string" && courseId.trim() ? courseId.trim() : null;
     const rid = typeof requestId === "string" && requestId.trim() ? requestId.trim() : null;
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-    const bid = typeof bundleId === "string" && uuidRegex.test(bundleId.trim()) ? bundleId.trim() : null;
+    let bid = typeof bundleId === "string" && uuidRegex.test(bundleId.trim()) ? bundleId.trim() : null;
+    const customCourseIds = Array.isArray(courseIds)
+      ? [...new Set(courseIds.filter((c): c is string => typeof c === "string" && uuidRegex.test(c.trim())).map((c) => c.trim()))]
+      : [];
     const email = String(customerEmail || "").trim();
     const coupon = typeof couponCode === "string" && couponCode.trim() ? couponCode.trim() : null;
-    const targetPercent = Number(installmentPercent) > 0 ? Math.min(100, Number(installmentPercent)) : 100;
+    const targetPercent = installmentPercent == null || installmentPercent === "" ? 100 : Number(installmentPercent);
     const isMonthlyPlan = String(planType || "") === "monthly";
+    const bundleMonths = Number(installmentMonths ?? installmentPercent);
 
-    if (!amount || !uid) {
-      return json({ error: "Missing required fields: amount and userId" }, 400);
+    if (!uid) {
+      return json({ error: "Missing required field: userId" }, 400);
     }
 
     // Auth check
@@ -190,61 +199,122 @@ serve(async (req) => {
         if (existing && currentPaidPercent >= 100) {
           return json({ error: "Already enrolled in this course" }, 400);
         }
+        // Only the checkout's installments: 33% / 66% / 100%
+        if (!isAllowedInstallmentPercent(targetPercent)) {
+          return json({ error: "Invalid installment selection" }, 400);
+        }
         if (targetPercent <= currentPaidPercent) {
           return json({ error: "Invalid installment selection" }, 400);
         }
 
         actualAmount = Math.ceil(Number(course.price) * ((targetPercent - currentPaidPercent) / 100));
       }
-    } else if (rid) {
-      const { data: request } = await supabase
-        .from("custom_course_requests")
-        .select("id, title, final_price, estimated_price")
-        .eq("id", rid)
-        .single();
+    } else if (bid || customCourseIds.length > 0) {
+      // Bundles: the price comes from the bundle row, or for a student-built bundle from the
+      // courses' own prices and the platform's custom-bundle discount.
+      let bPrice = 0;
+      if (customCourseIds.length > 0) {
+        if (customCourseIds.length > 40) return json({ error: "Too many courses" }, 400);
+        const { data: picked } = await supabase
+          .from("courses")
+          .select("id, price, is_active, category")
+          .in("id", customCourseIds);
+        // Same set the build-your-bundle page offers: active, non-bundle courses (free ones add 0).
+        const valid = (picked || []).filter((c) => c.is_active && c.category !== "bundle");
+        if (valid.length !== customCourseIds.length) {
+          return json({ error: "Some selected courses are not available" }, 400);
+        }
+        const { data: settingsRow } = await supabase
+          .from("platform_settings")
+          .select("value")
+          .eq("key", "custom_bundle_settings")
+          .maybeSingle();
+        let settings: Record<string, unknown> = {};
+        try {
+          settings = typeof settingsRow?.value === "string" ? JSON.parse(settingsRow.value) : (settingsRow?.value as Record<string, unknown>) || {};
+        } catch { /* defaults */ }
+        const priced = priceCustomBundle(valid.map((c) => Number(c.price) || 0), settings);
+        bPrice = priced.total;
+        itemTitle = `Custom Student Bundle (${valid.length} Courses)`;
 
-      if (!request) return json({ error: "Request not found" }, 404);
-      const rp = request.final_price ?? request.estimated_price;
-      if (rp == null) return json({ error: "Request price is invalid" }, 400);
-      actualAmount = Number(rp);
-      itemTitle = request.title;
-    } else if (bid) {
-      const { data: bundle } = await supabase
-        .from("course_bundles")
-        .select("id, title, title_ar, price")
-        .eq("id", bid)
-        .maybeSingle();
-
-      const bPrice = bundle?.price != null ? Number(bundle.price) : Number(amount);
-      itemTitle = bundle?.title_ar || bundle?.title || String(bundleTitle || "Course Bundle");
+        const { data: newBundle, error: bundleErr } = await supabase
+          .from("course_bundles")
+          .insert({
+            title: itemTitle,
+            title_ar: `بكج طالب مخصص (${valid.length} مواد)`,
+            price: priced.total,
+            original_price: priced.original,
+            discount_percentage: priced.discountPercent,
+            is_active: false,
+          })
+          .select("id")
+          .single();
+        if (bundleErr || !newBundle) {
+          console.error("Custom bundle record error:", bundleErr);
+          return json({ error: "Failed to prepare the bundle" }, 500);
+        }
+        bid = newBundle.id as string;
+        const { error: linkErr } = await supabase
+          .from("bundle_courses")
+          .insert(valid.map((c, i) => ({ bundle_id: bid, course_id: c.id, sort_order: i + 1 })));
+        if (linkErr) {
+          console.error("Custom bundle courses error:", linkErr);
+          return json({ error: "Failed to prepare the bundle" }, 500);
+        }
+      } else {
+        const { data: bundle } = await supabase
+          .from("course_bundles")
+          .select("id, title, title_ar, price, is_active")
+          .eq("id", bid)
+          .maybeSingle();
+        if (!bundle || bundle.is_active === false) return json({ error: "Bundle not found" }, 404);
+        bPrice = Number(bundle.price);
+        itemTitle = bundle.title_ar || bundle.title || "Course Bundle";
+        const { count } = await supabase
+          .from("bundle_courses")
+          .select("course_id", { count: "exact", head: true })
+          .eq("bundle_id", bid);
+        if (!count) return json({ error: "Bundle has no courses" }, 400);
+      }
+      if (!(bPrice > 0)) return json({ error: "Bundle price is invalid" }, 400);
 
       if (isMonthlyPlan) {
-        const totalMonths = Number(installmentPercent) > 0 ? Number(installmentPercent) : 3;
-        actualAmount = Math.ceil(bPrice / totalMonths);
+        if (!isAllowedBundleMonths(bundleMonths)) {
+          return json({ error: "Invalid installment selection" }, 400);
+        }
+        actualAmount = monthlyInstallmentAmount(bPrice, bundleMonths);
         monthlyPlanMeta = {
           type: "monthly",
           is_bundle: true,
           bundle_id: bid,
-          total_months: totalMonths,
+          total_months: bundleMonths,
           month_number: 1,
           total_amount: bPrice,
         };
       } else {
         actualAmount = bPrice;
       }
-    } else if (Number(amount) > 0) {
-      actualAmount = Number(amount);
-      itemTitle = String(bundleTitle || "Course Bundle");
-      if (isMonthlyPlan) {
-        const totalMonths = Number(installmentPercent) > 0 ? Number(installmentPercent) : 3;
-        monthlyPlanMeta = {
-          type: "monthly",
-          is_bundle: true,
-          total_months: totalMonths,
-          month_number: 1,
-          total_amount: Number(amount),
-        };
-      }
+    } else if (rid) {
+      const { data: request } = await supabase
+        .from("custom_course_requests")
+        .select("id, user_id, title, final_price, estimated_price")
+        .eq("id", rid)
+        .single();
+
+      if (!request) return json({ error: "Request not found" }, 404);
+      if (request.user_id !== uid) return json({ error: "Request not found" }, 404);
+      const { count: paidCount } = await supabase
+        .from("payments")
+        .select("id", { count: "exact", head: true })
+        .eq("request_id", rid)
+        .eq("status", "paid");
+      if (paidCount) return json({ error: "This request is already paid" }, 400);
+      const rp = request.final_price ?? request.estimated_price;
+      if (rp == null) return json({ error: "Request price is invalid" }, 400);
+      actualAmount = Number(rp);
+      itemTitle = request.title;
+    } else {
+      return json({ error: "Nothing to pay for" }, 400);
     }
 
     // Apply coupon server-side so the gateway charges the discounted amount
@@ -305,7 +375,7 @@ serve(async (req) => {
       .insert({
         user_id: uid,
         course_id: cid,
-        request_id: rid,
+        request_id: bid ? null : rid,
         amount: Number(actualAmount),
         payment_method: "online",
         status: "pending",
@@ -359,8 +429,9 @@ serve(async (req) => {
     const rawClientIp = extractClientIp(req);
     console.log("Client IP (raw):", rawClientIp, "-> sent IP:", merchantIp);
     // Build return URL — redirect directly to course page or bundle success after payment
-    const rawOrigin = typeof body.origin === "string" && body.origin.startsWith("http")
-      ? body.origin.trim().replace(/\/+$/, "")
+    const requestedOrigin = typeof body.origin === "string" ? body.origin.trim().replace(/\/+$/, "") : "";
+    const rawOrigin = ALLOWED_ORIGIN.test(requestedOrigin)
+      ? requestedOrigin
       : "https://www.josoorcom.com";
     const siteUrl = rawOrigin;
     const receiptUrl = cid
@@ -395,7 +466,7 @@ serve(async (req) => {
         orderId,
       },
       customer: {
-        cardHolderName: safeText(profile.full_name || "", "Josoor Student", 50),
+        cardHolderName: sanitizeCardholderName(profile.full_name, email || profile.email),
         customerEmail: safeEmail(email || profile.email || ""),
         billingAddressStreet: "",
         billingAddressCountry: "SA",
