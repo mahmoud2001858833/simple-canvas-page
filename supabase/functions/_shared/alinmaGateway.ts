@@ -1,0 +1,202 @@
+// AlinmaPay helpers shared by the payment functions.
+//
+// Two facts from the gateway's integration that the old code missed:
+//  1. The bank's answer on the receipt (return) URL — and possibly on the notification — comes as
+//     one field `data`: base64 of AES-128-ECB ciphertext under the first 16 bytes of the
+//     (hex-decoded) merchant key. Only the bank and we know that key, so a `data` that decrypts
+//     to JSON came from the bank.
+//  2. Status inquiry is not a separate URL: it is the same `pay-request` endpoint with
+//     paymentType "10" and the bank's transaction id as `referenceId`.
+import { createDecipheriv } from "node:crypto";
+import { amountsMatch } from "./paymentRules.ts";
+
+export function merchantKeyBytes(merchantKey: string): Uint8Array {
+  const k = merchantKey.trim();
+  if (/^[0-9a-fA-F]+$/.test(k) && k.length >= 32 && k.length % 2 === 0) {
+    const bytes = new Uint8Array(k.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(k.slice(i * 2, i * 2 + 2), 16);
+    return bytes.slice(0, 16);
+  }
+  return new TextEncoder().encode(k).slice(0, 16);
+}
+
+function base64ToBytes(value: string): Uint8Array | null {
+  try {
+    let s = value.trim().replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Decrypts the bank's `data` field. Returns null when it is not genuine bank data. */
+export function decryptAlinmaData(data: unknown, merchantKey: string): Record<string, unknown> | null {
+  if (typeof data !== "string" || data.length < 16 || !merchantKey) return null;
+  const cipher = base64ToBytes(data);
+  if (!cipher || cipher.length === 0 || cipher.length % 16 !== 0) return null;
+  const key = merchantKeyBytes(merchantKey);
+  if (key.length !== 16) return null;
+  try {
+    const decipher = createDecipheriv("aes-128-ecb", key, null);
+    const plain = new TextDecoder().decode(
+      new Uint8Array([...decipher.update(cipher), ...decipher.final()]),
+    );
+    const parsed = JSON.parse(plain);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Picks a field by any casing, also looking inside the usual nested objects. */
+export function pick(obj: Record<string, unknown>, ...keys: string[]): string {
+  const sources: Record<string, unknown>[] = [obj];
+  for (const nested of ["order", "orderDetails", "amountDetails", "transaction", "result"]) {
+    const v = obj[nested];
+    if (v && typeof v === "object" && !Array.isArray(v)) sources.push(v as Record<string, unknown>);
+  }
+  const wanted = keys.map((k) => k.toLowerCase());
+  for (const src of sources) {
+    for (const k of Object.keys(src)) {
+      if (!wanted.includes(k.toLowerCase())) continue;
+      const v = src[k];
+      if (v !== undefined && v !== null && typeof v !== "object" && String(v).trim() !== "") {
+        return String(v).trim();
+      }
+    }
+  }
+  return "";
+}
+
+export type BankVerdict = {
+  status: "paid" | "failed" | "unknown";
+  description: string;
+  orderId: string;
+  transactionId: string;
+  amount: string;
+  responseCode: string;
+  result: string;
+};
+
+const BANK_FAILURE = new Set(["FAILURE", "FAILED", "UNSUCCESSFUL", "DECLINED", "CANCELED", "CANCELLED", "TIMEOUT", "REJECTED", "VOIDED"]);
+const BANK_SUCCESS = new Set(["SUCCESS", "SUCCESSFUL", "PAID", "CAPTURED", "APPROVED"]);
+
+/**
+ * Reads a bank message (decrypted receipt / notification, or an inquiry answer) for one payment.
+ * "paid" needs: success result, response code 000, the same order id or bank transaction id as
+ * this payment, and the same amount. A clear decline is "failed"; anything else "unknown".
+ */
+export function readBankMessage(
+  msg: Record<string, unknown>,
+  payment: { transaction_id?: string | null; tabby_payment_id?: string | null; amount: unknown },
+): BankVerdict {
+  const result = pick(msg, "result", "status", "transStatus", "paymentStatus").toUpperCase();
+  const responseCode = pick(msg, "responseCode", "response_code", "respCode");
+  const orderId = pick(msg, "orderId", "trackId", "merchantOrderId");
+  const transactionId = pick(msg, "transactionId", "tranId", "paymentId", "referenceId");
+  const amount = pick(msg, "amount", "originalAmount", "transactionAmount");
+  const description = pick(msg, "responseDescription", "reason", "message") || result || responseCode;
+  const base = { orderId, transactionId, amount, responseCode, result };
+
+  const sameOrder = !!orderId && !!payment.transaction_id && orderId === String(payment.transaction_id);
+  const sameTxn = !!transactionId && !!payment.tabby_payment_id && transactionId === String(payment.tabby_payment_id);
+  if (!sameOrder && !sameTxn) {
+    return { status: "unknown", description: "Bank message is for another payment", ...base };
+  }
+
+  // Only an explicit decline closes a payment as failed; odd codes (e.g. a rejected inquiry)
+  // leave it open rather than failing a payment the bank may have taken.
+  if (BANK_FAILURE.has(result)) {
+    return { status: "failed", description: description || "Declined by bank", ...base };
+  }
+  if (BANK_SUCCESS.has(result) && responseCode === "000") {
+    if (!amountsMatch(amount, payment.amount)) {
+      return { status: "unknown", description: `Bank success but amount ${amount || "missing"} differs`, ...base };
+    }
+    return { status: "paid", description: description || "Payment successful", ...base };
+  }
+  return { status: "unknown", description: description || "No conclusive bank status", ...base };
+}
+
+/**
+ * Asks the bank for the status of one payment (pay-request with paymentType "10").
+ * Returns the parsed answer (for logging) and our reading of it.
+ */
+export async function inquireAlinma(input: {
+  baseUrl: string;
+  terminalId: string;
+  password: string;
+  merchantKey: string;
+  merchantIp: string;
+  orderId: string;
+  bankTransactionId: string | null;
+  amount: unknown;
+  payment: { transaction_id?: string | null; tabby_payment_id?: string | null; amount: unknown };
+  fetchImpl?: typeof fetch;
+}): Promise<{ verdict: BankVerdict; httpStatus: number; raw: unknown }> {
+  const amount = Number(input.amount).toFixed(2);
+  const sigInput = `${input.orderId}|${input.terminalId}|${input.password}|${input.merchantKey}|${amount}|SAR`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sigInput));
+  const signature = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  const body: Record<string, unknown> = {
+    terminalId: input.terminalId,
+    password: input.password,
+    signature,
+    paymentType: "10",
+    amount,
+    currency: "SAR",
+    order: { orderId: input.orderId },
+    customer: { billingAddressCountry: "SA" },
+    merchantIp: input.merchantIp,
+  };
+  if (input.bankTransactionId) body.referenceId = input.bankTransactionId;
+
+  const empty: BankVerdict = { status: "unknown", description: "", orderId: "", transactionId: "", amount: "", responseCode: "", result: "" };
+  try {
+    const resp = await (input.fetchImpl || fetch)(`${input.baseUrl}/Transactions/v2/payments/pay-request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await resp.text();
+    let raw: unknown = text.slice(0, 2000);
+    try {
+      raw = JSON.parse(text);
+    } catch { /* keep text */ }
+    if (!raw || typeof raw !== "object") {
+      return { verdict: { ...empty, description: `Inquiry HTTP ${resp.status}` }, httpStatus: resp.status, raw };
+    }
+    // The answer is about the original purchase; an echo of the inquiry itself proves nothing.
+    const msg = raw as Record<string, unknown>;
+    const verdict = readBankMessage(msg, input.payment);
+    const answeredType = pick(msg, "paymentType");
+    if (verdict.status === "paid" && answeredType && !["1", "5", "15"].includes(answeredType)) {
+      return { verdict: { ...verdict, status: "unknown", description: `Inquiry answered with paymentType ${answeredType}` }, httpStatus: resp.status, raw };
+    }
+    return { verdict, httpStatus: resp.status, raw };
+  } catch (e) {
+    return { verdict: { ...empty, description: `Inquiry error: ${e instanceof Error ? e.message : e}` }, httpStatus: 0, raw: null };
+  }
+}
+
+/** Drops credentials and caps the size before a bank message is stored in the audit log. */
+export function safeForLog(value: unknown): unknown {
+  const SECRET = new Set(["password", "terminalpassword", "signature", "merchantkey", "secret"]);
+  const clean = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(clean);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>)
+          .filter(([k]) => !SECRET.has(k.toLowerCase()))
+          .map(([k, x]) => [k, clean(x)]),
+      );
+    }
+    return typeof v === "string" && v.length > 1000 ? `${v.slice(0, 1000)}…` : v;
+  };
+  return clean(value ?? null);
+}

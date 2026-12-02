@@ -4,6 +4,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { amountsMatch } from "../_shared/paymentRules.ts";
 import { notifyAdminsOfReview } from "../_shared/notifyReview.ts";
+import { decryptAlinmaData, inquireAlinma, readBankMessage, safeForLog } from "../_shared/alinmaGateway.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,12 +20,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
 
 const BASE = (Deno.env.get("ALINMA_API_URL") || "https://pg.alinmapay.com.sa").trim().replace(/\/+$/, "");
 
-const INQUIRY_PATHS = [
-  "/Transactions/v2/payments/transaction-status",
-  "/Transactions/v2/payments/inquiry",
-  "/Transactions/v2/payments/status",
-];
-
 const FAILURE_CODES = new Set([
   "201", "202", "205", "209", "218", "220", "223", "225", "259",
   "301", "304", "401", "402", "403", "501", "502", "503", "504", "505", "601",
@@ -36,28 +31,6 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 type Outcome = { status: "paid" | "failed" | "unknown" | "review"; description: string; raw?: unknown };
-
-function classify(parsed: Record<string, unknown>): Outcome {
-  const result = String(parsed.result || parsed.status || "").toUpperCase();
-  const code = String(parsed.responseCode ?? "").trim();
-  const description = String(
-    parsed.responseDescription || parsed.reason || parsed.message || result || code || "",
-  );
-
-  if (result === "SUCCESS" || result === "SUCCESSFUL" || result === "CAPTURED" || result === "PAID") {
-    return { status: "paid", description: description || "Payment successful", raw: parsed };
-  }
-  if (result === "FAILURE" || result === "UNSUCCESSFUL" || result === "TIMEOUT" || result === "DECLINED" || result === "CANCELED" || result === "CANCELLED") {
-    return { status: "failed", description: description || result, raw: parsed };
-  }
-  if (code === "0" || code === "00" || code === "000" || code === "1" || code === "001") {
-    return { status: "paid", description: description || "Payment successful", raw: parsed };
-  }
-  if (code && FAILURE_CODES.has(code)) {
-    return { status: "failed", description: description || `Response code ${code}`, raw: parsed };
-  }
-  return { status: "unknown", description: description || "No conclusive gateway status", raw: parsed };
-}
 
 // Classifies the query/body parameters AlinmaPay appends to the receipt (return)
 // URL after the customer finishes the hosted payment page. This is the primary
@@ -127,60 +100,54 @@ async function classifyReturnParams(
   return { status: "paid", description: description || "Payment successful (gateway return)" };
 }
 
+// Status inquiry: same pay-request endpoint with paymentType "10" (see _shared/alinmaGateway.ts).
 async function inquire(
-  orderId: string,
-  transactionId: string | null,
-  amount: string,
-): Promise<Outcome> {
+  payment: { transaction_id?: string | null; tabby_payment_id?: string | null; amount: number },
+): Promise<Outcome & { log: Record<string, unknown> }> {
   const terminalId = (Deno.env.get("ALINMA_TERMINAL_ID") || "").trim();
   const password = (Deno.env.get("ALINMA_TERMINAL_PASSWORD") || "").trim();
   const merchantKey = (Deno.env.get("ALINMA_MERCHANT_KEY") || "").trim();
-  if (!terminalId || !password || !merchantKey) {
-    return { status: "unknown", description: "Gateway not configured" };
+  if (!terminalId || !password || !merchantKey || !payment.transaction_id) {
+    return { status: "unknown", description: "Gateway not configured", log: {} };
   }
-
-  const signature = await sha256Hex(
-    `${orderId}|${terminalId}|${password}|${merchantKey}|${amount}|SAR`,
-  );
-
-  const payload: Record<string, unknown> = {
+  const { verdict, httpStatus, raw } = await inquireAlinma({
+    baseUrl: BASE,
     terminalId,
     password,
-    signature,
-    amount,
-    currency: "SAR",
-    order: { orderId },
-    orderId,
+    merchantKey,
+    merchantIp: (Deno.env.get("ALINMA_MERCHANT_IP") || "").trim() || "212.118.0.1",
+    orderId: String(payment.transaction_id),
+    bankTransactionId: payment.tabby_payment_id ? String(payment.tabby_payment_id) : null,
+    amount: payment.amount,
+    payment,
+  });
+  console.log(`inquiry ${payment.transaction_id} -> HTTP ${httpStatus}: ${verdict.status} (${verdict.description})`);
+  return {
+    status: verdict.status,
+    description: `inquiry: ${verdict.description}`,
+    log: { inquiry_http: httpStatus, inquiry_status: verdict.status, inquiry_answer: safeForLog(raw) },
   };
-  if (transactionId) payload.transactionId = transactionId;
+}
 
-  let last: Outcome = { status: "unknown", description: "Gateway inquiry unavailable" };
-
-  for (const path of INQUIRY_PATHS) {
-    try {
-      const resp = await fetch(`${BASE}${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const text = await resp.text();
-      console.log(`inquiry ${path} -> ${resp.status}: ${text.slice(0, 800)}`);
-      if (resp.status === 404 || resp.status === 405) continue;
-
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        continue;
-      }
-      const outcome = classify(parsed);
-      last = outcome;
-      if (outcome.status !== "unknown") return outcome;
-    } catch (e) {
-      console.error(`inquiry ${path} error`, e);
-    }
+// The bank's own answer on the receipt URL arrives encrypted in `data`. Decrypting it with the
+// merchant key proves it came from the bank; it must still name this payment and its amount.
+function readEncryptedReturn(
+  params: Record<string, unknown>,
+  payment: { transaction_id?: string | null; tabby_payment_id?: string | null; amount: number },
+): (Outcome & { log: Record<string, unknown> }) | null {
+  const dataKey = Object.keys(params).find((k) => k.toLowerCase() === "data");
+  if (!dataKey) return null;
+  const merchantKey = (Deno.env.get("ALINMA_MERCHANT_KEY") || "").trim();
+  const decrypted = decryptAlinmaData(params[dataKey], merchantKey);
+  if (!decrypted) {
+    return { status: "unknown", description: "Receipt data did not decrypt", log: { receipt_decrypted: false } };
   }
-  return last;
+  const verdict = readBankMessage(decrypted, payment);
+  return {
+    status: verdict.status,
+    description: `receipt: ${verdict.description}`,
+    log: { receipt_decrypted: true, receipt: safeForLog(decrypted), receipt_status: verdict.status },
+  };
 }
 
 serve(async (req) => {
@@ -214,30 +181,36 @@ serve(async (req) => {
 
       const { data: pendings } = await admin
         .from("payments")
-        .select("id, transaction_id, tabby_payment_id, amount, status")
-        .eq("status", "pending")
+        .select("id, transaction_id, tabby_payment_id, amount, status, notes, needs_review")
+        .in("status", ["pending", "failed"])
         .eq("payment_method", "online")
+        .gte("created_at", new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString())
         .order("created_at", { ascending: false })
         .limit(100);
 
       const results: Record<string, unknown>[] = [];
       for (const p of pendings ?? []) {
         if (!p.transaction_id) continue;
-        const outcome = await inquire(
-          String(p.transaction_id),
-          p.tabby_payment_id ? String(p.tabby_payment_id) : null,
-          Number(p.amount).toFixed(2),
-        );
-        if (outcome.status !== "unknown") {
+        // Failed ones are only re-checked when they failed for lack of an answer, not a decline.
+        const autoFailedRow = p.status === "failed" && /Auto-failed: no confirmation/.test(String(p.notes || ""));
+        if (p.status === "failed" && !autoFailedRow) continue;
+        const outcome = await inquire(p);
+        await admin.from("security_audit_logs").insert({
+          action_type: "alinma_bank_check",
+          table_name: "payments",
+          record_id: p.id,
+          details: { source: "admin_reconcile", outcome: outcome.status, description: outcome.description, ...outcome.log },
+        });
+        if (outcome.status === "paid" || (outcome.status === "failed" && p.status === "pending")) {
           await admin
             .from("payments")
             .update({
               status: outcome.status,
               paid_at: outcome.status === "paid" ? new Date().toISOString() : null,
-              notes: `AlinmaPay inquiry: ${outcome.description}`,
+              notes: `${p.notes ? `${p.notes} | ` : ""}AlinmaPay ${outcome.description}`,
             })
             .eq("id", p.id)
-            .eq("status", "pending");
+            .in("status", autoFailedRow ? ["pending", "failed"] : ["pending"]);
         }
         results.push({ payment_id: p.id, status: outcome.status, description: outcome.description });
       }
@@ -269,17 +242,29 @@ serve(async (req) => {
       return json({ success: true, status: payment.status, already_processed: true });
     }
 
-    let outcome = await inquire(
-      String(payment.transaction_id || ""),
-      payment.tabby_payment_id ? String(payment.tabby_payment_id) : null,
-      Number(payment.amount).toFixed(2),
-    );
+    const returnParams = (body.gatewayParams && typeof body.gatewayParams === "object")
+      ? body.gatewayParams as Record<string, unknown>
+      : {};
+    const checkLog: Record<string, unknown> = { return_param_keys: Object.keys(returnParams) };
 
-    // Fallback: use the parameters AlinmaPay appended to the return (receipt) URL.
+    // 1. The bank's encrypted answer on the receipt URL.
+    let outcome: Outcome = { status: "unknown", description: "" };
+    const fromReceipt = readEncryptedReturn(returnParams, payment);
+    if (fromReceipt) {
+      Object.assign(checkLog, fromReceipt.log);
+      if (fromReceipt.status !== "unknown") outcome = fromReceipt;
+    }
+
+    // 2. Ask the bank directly.
     if (outcome.status === "unknown") {
-      const returnParams = (body.gatewayParams && typeof body.gatewayParams === "object")
-        ? body.gatewayParams as Record<string, unknown>
-        : {};
+      const fromInquiry = await inquire(payment);
+      Object.assign(checkLog, fromInquiry.log);
+      if (fromInquiry.status !== "unknown") outcome = fromInquiry;
+      else if (!outcome.description) outcome = fromInquiry;
+    }
+
+    // 3. Plain (unencrypted) parameters on the return URL: never activate by themselves.
+    if (outcome.status === "unknown") {
       if (Object.keys(returnParams).length > 0) {
         console.log("return params:", JSON.stringify(returnParams));
         const fromReturn = await classifyReturnParams(returnParams, payment);
@@ -288,6 +273,14 @@ serve(async (req) => {
       }
     }
 
+
+    await admin.from("security_audit_logs").insert({
+      user_id: payment.user_id,
+      action_type: "alinma_bank_check",
+      table_name: "payments",
+      record_id: payment.id,
+      details: { source: isAdmin && payment.user_id !== user.id ? "admin" : "return_page", outcome: outcome.status, description: outcome.description, ...checkLog },
+    });
 
     // No conclusive answer from the bank → the payment stays pending.
     // There is intentionally NO flag that lets the caller force "paid": a customer who comes
@@ -332,7 +325,7 @@ serve(async (req) => {
       .update({
         status: outcome.status,
         paid_at: outcome.status === "paid" ? new Date().toISOString() : null,
-        notes: `AlinmaPay: ${outcome.description}`,
+        notes: `${payment.notes ? `${payment.notes} | ` : ""}AlinmaPay ${outcome.description}`,
       })
       .eq("id", payment.id)
       .in("status", autoFailed ? ["pending", "failed"] : ["pending"])

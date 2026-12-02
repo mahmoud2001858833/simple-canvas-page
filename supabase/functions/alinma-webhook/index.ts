@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { notifyAdminsOfReview } from "../_shared/notifyReview.ts";
 import { amountsMatch, decideGatewaySuccess } from "../_shared/paymentRules.ts";
+import { decryptAlinmaData } from "../_shared/alinmaGateway.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -107,10 +108,26 @@ serve(async (req) => {
   }
 
   // Merge query params and parsed body (body takes precedence)
-  const payload: Record<string, unknown> = {
+  let payload: Record<string, unknown> = {
     ...queryParams,
     ...parsedBody,
   };
+
+  // The bank may send its answer encrypted in one `data` field (AES under our merchant key).
+  // A `data` that decrypts is genuine bank data, so it counts as signed.
+  let bankEncrypted = false;
+  const encryptedData = payload.data ?? payload.Data;
+  if (typeof encryptedData === "string" && encryptedData.length > 0) {
+    const decrypted = decryptAlinmaData(encryptedData, (Deno.env.get("ALINMA_MERCHANT_KEY") || "").trim());
+    if (decrypted) {
+      bankEncrypted = true;
+      payload = { ...payload, ...decrypted };
+      delete payload.data;
+      delete payload.Data;
+    } else {
+      console.warn("Webhook `data` field did not decrypt with the merchant key");
+    }
+  }
 
   // If GET with no payment-related parameters, return health check info
   const hasPaymentParams =
@@ -124,7 +141,10 @@ serve(async (req) => {
     payload.PaymentID ||
     payload.transactionId ||
     payload.result ||
-    payload.responseCode;
+    payload.responseCode ||
+    payload.data ||
+    payload.Data ||
+    bankEncrypted;
 
   if (req.method === "GET" && !hasPaymentParams) {
     return jsonResponse({
@@ -260,9 +280,9 @@ serve(async (req) => {
     const terminalId = (Deno.env.get("ALINMA_TERMINAL_ID") || "").trim();
     const password = (Deno.env.get("ALINMA_TERMINAL_PASSWORD") || "").trim();
 
-    let signatureVerified = false;
+    let signatureVerified = bankEncrypted;
 
-    if (receivedSignature && merchantKey) {
+    if (!signatureVerified && receivedSignature && merchantKey) {
       const candidates = [
         `${paymentId}|${merchantKey}|${responseCode}|${amount}`,
         `${paymentId}|${merchantKey}|${responseCode}|${Number(amount).toFixed(2)}`,
