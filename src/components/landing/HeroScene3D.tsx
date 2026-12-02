@@ -21,14 +21,6 @@ const DECK_PATH = 'M10 205 Q200 130 390 205';
 // Books travel the deck right → left, the reading direction of «نعزز ← نرتقي ← نتفوق».
 const TRAVEL_PATH = 'M386 196 Q200 121 14 196';
 
-const SUBJECTS = [
-  { glyph: '∑', ar: 'رياضيات', en: 'Math', cls: 'h3d-chip--a' },
-  { glyph: '⚛', ar: 'فيزياء', en: 'Physics', cls: 'h3d-chip--b' },
-  { glyph: '</>', ar: 'برمجة', en: 'Coding', cls: 'h3d-chip--c' },
-  { glyph: '⚗', ar: 'كيمياء', en: 'Chemistry', cls: 'h3d-chip--d' },
-  { glyph: '%', ar: 'محاسبة', en: 'Accounting', cls: 'h3d-chip--e' },
-];
-
 const MAX_TILT_Y = 16;
 const MAX_TILT_X = 9;
 
@@ -121,6 +113,7 @@ export default function HeroScene3D() {
       <div ref={stageRef} className="h3d-stage" aria-hidden>
         <div className="h3d-sway">
           {/* Open book lying on the ground plane */}
+          <div className="h3d-shadow" />
           <div className="h3d-book">
             <div className="h3d-cover" />
             <div className="h3d-page h3d-page--right">
@@ -157,6 +150,10 @@ export default function HeroScene3D() {
                 <rect x={x - 5} y={34} width={10} height={DECK_Y(x) - 34 + 14} rx={3} fill="url(#h3d-gold)" />
                 <rect x={x - 9} y={30} width={18} height={7} rx={2} fill="#fbe7a1" />
                 <rect x={x - 8} y={92} width={16} height={4} rx={1.5} fill="#b07d12" opacity={0.8} />
+                <g className="h3d-lamp">
+                  <circle cx={x} cy={25} r={8} fill="url(#h3d-book-glow)" opacity={0.8} />
+                  <circle cx={x} cy={25} r={2.8} fill="#fff7d6" />
+                </g>
               </g>
             ))}
 
@@ -178,9 +175,9 @@ export default function HeroScene3D() {
 
             {/* Slogan plaques along the bridge, right to left */}
             <g className="h3d-words" fontWeight={700} textAnchor="middle">
-              <text x={356} y={234} fontSize={15}>{isAr ? 'نعزز' : 'Boost'}</text>
-              <text x={200} y={22} fontSize={17}>{isAr ? 'نرتقي' : 'Rise'}</text>
-              <text x={44} y={234} fontSize={15}>{isAr ? 'نتفوق' : 'Excel'}</text>
+              <text x={356} y={234} fontSize={17}>{isAr ? 'نعزز' : 'Boost'}</text>
+              <text x={200} y={20} fontSize={22}>{isAr ? 'نرتقي' : 'Rise'}</text>
+              <text x={44} y={234} fontSize={17}>{isAr ? 'نتفوق' : 'Excel'}</text>
             </g>
 
             {/* Books crossing the bridge */}
@@ -194,15 +191,6 @@ export default function HeroScene3D() {
             ))}
           </svg>
 
-          {/* Subjects floating at different depths */}
-          {SUBJECTS.map((s) => (
-            <div key={s.en} className={`h3d-chip ${s.cls}`}>
-              <div className="h3d-chip-inner">
-                <span className="h3d-chip-glyph" dir="ltr">{s.glyph}</span>
-                <span>{isAr ? s.ar : s.en}</span>
-              </div>
-            </div>
-          ))}
 
           {/* A few sparks rising from the pages */}
           {Array.from({ length: 7 }).map((_, i) => (
