@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 
 import { Search, Edit2, BookOpen, Users, DollarSign, GraduationCap, Eye, User, Briefcase, Phone, Mail, Calendar, Globe, FlaskConical } from 'lucide-react';
 import { toast } from 'sonner';
+import { getTeacherExperienceText } from '@/lib/teacherLifecycleService';
 
 const InfoRow = ({ label, value }: { label: string; value?: any }) => (
   <div className="flex items-start justify-between gap-4 py-2 border-b border-border/50 last:border-0">
@@ -333,7 +334,7 @@ export const InstructorSpecialties = () => {
               <div className="mt-4">
                 <Section title={language === 'ar' ? 'تفاصيل الخبرة' : 'Experience Details'} icon={Briefcase}>
                   <p className="text-sm leading-7 whitespace-pre-line break-words">
-                    {viewingInstructor.teaching_experience_details || '—'}
+                    {getTeacherExperienceText(viewingInstructor.teaching_experience_details) || '—'}
                   </p>
                 </Section>
               </div>

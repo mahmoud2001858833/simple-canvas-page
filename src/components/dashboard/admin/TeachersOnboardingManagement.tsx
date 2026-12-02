@@ -46,18 +46,21 @@ import {
   OnboardingResource,
   TeacherBankDetails,
   DEFAULT_OFFICIAL_TEMPLATE,
+  parseTeacherStore,
+  buildTeacherContractPdf,
 } from '@/lib/teacherLifecycleService';
+import { TeacherFullProfileDialog, type TeacherFullRecord } from './TeacherFullProfileDialog';
 
-interface TeacherItem {
-  id: string;
-  name: string;
-  email: string;
-  phone?: string;
-  status: string;
+interface TeacherItem extends TeacherFullRecord {
   signedAt?: string;
   contractUrl?: string;
   bank?: TeacherBankDetails | null;
 }
+
+const SOURCE_SHORT: Record<string, string> = {
+  join_page: 'علّم معنا',
+  signup_page: 'إنشاء حساب',
+};
 
 export const TeachersOnboardingManagement: React.FC<{
   onNavigateToPayouts?: () => void;
@@ -70,6 +73,7 @@ export const TeachersOnboardingManagement: React.FC<{
   // Modals
   const [selectedBankTeacher, setSelectedBankTeacher] = useState<TeacherItem | null>(null);
   const [selectedContractTeacher, setSelectedContractTeacher] = useState<TeacherItem | null>(null);
+  const [profileTeacher, setProfileTeacher] = useState<TeacherItem | null>(null);
 
   // Resource CMS Modals
   const [isResourceModalOpen, setIsResourceModalOpen] = useState(false);
@@ -90,14 +94,16 @@ export const TeachersOnboardingManagement: React.FC<{
     setLoading(true);
     try {
       // 1. Fetch instructors from profiles & user_roles & tables & platform_settings
-      const [profilesRes, rolesRes, contractsRes, banksRes, lifecycleProfRes, platformSettingsRes] = await Promise.all([
+      const [profilesRes, rolesRes, contractsRes, banksRes, lifecycleProfRes, platformSettingsRes, payoutsRes] = await Promise.all([
         supabase.from('profiles').select('*'),
         supabase.from('user_roles').select('*').eq('role', 'instructor'),
         (supabase as any).from('teacher_contracts').select('*'),
         (supabase as any).from('teacher_bank_details').select('*'),
         (supabase as any).from('teacher_profiles').select('*'),
         supabase.from('platform_settings').select('*').like('key', 'teacher_%'),
+        (supabase as any).from('teacher_payout_settings').select('*'),
       ]);
+      const payouts = payoutsRes.data || [];
 
       const instructorIds = new Set((rolesRes.data || []).map((r: any) => r.user_id));
       const profiles = profilesRes.data || [];
@@ -122,26 +128,16 @@ export const TeachersOnboardingManagement: React.FC<{
           let bank = banks.find((b: any) => b.teacher_id === p.id);
           let lProfile = lifecycleProfiles.find((lp: any) => lp.id === p.id);
 
-          // Check cloud JSON store in profiles.teaching_experience_details
-          if (p.teaching_experience_details) {
-            try {
-              const parsed = JSON.parse(p.teaching_experience_details);
-              if (!bank && parsed.bank) bank = parsed.bank;
-              if (!contract && parsed.contract) contract = parsed.contract;
-              if (parsed.onboarding_status) lProfile = { onboarding_status: parsed.onboarding_status };
-            } catch {}
-          }
-
-          // Check platform_settings key
+          // Teacher store in profiles.teaching_experience_details, then platform_settings
+          const store = { ...(settingsMap[`teacher_data_${p.id}`] || {}), ...parseTeacherStore(p.teaching_experience_details) };
+          if (!bank && store.bank) bank = store.bank;
+          if (!contract && store.contract) contract = store.contract;
+          if (store.onboarding_status) lProfile = { onboarding_status: store.onboarding_status };
           if (!bank && settingsMap[`teacher_bank_${p.id}`]) {
             bank = settingsMap[`teacher_bank_${p.id}`];
           }
-          if (settingsMap[`teacher_data_${p.id}`]) {
-            const td = settingsMap[`teacher_data_${p.id}`];
-            if (!bank && td.bank) bank = td.bank;
-            if (!contract && td.contract) contract = td.contract;
-            if (td.onboarding_status) lProfile = { onboarding_status: td.onboarding_status };
-          }
+          const payout =
+            payouts.find((x: any) => x.teacher_id === p.id) || settingsMap[`teacher_payout_${p.id}`] || store.payout || null;
 
           let st = lProfile?.onboarding_status || (contract ? 'policy_signed' : bank ? 'bank_submitted' : 'registered');
           if (p.has_accepted_policies && st === 'registered') st = 'policy_signed';
@@ -150,11 +146,15 @@ export const TeachersOnboardingManagement: React.FC<{
             id: p.id,
             name: p.full_name || p.email?.split('@')[0] || 'معلم مسجل',
             email: p.email || '',
-            phone: p.phone || 'غير متوفر',
+            phone: p.phone || '',
             status: st,
             signedAt: contract?.signed_at,
             contractUrl: contract?.contract_pdf_url,
             bank: bank || null,
+            profile: p,
+            store,
+            contract: contract || null,
+            payout,
           });
         }
       }
@@ -182,11 +182,10 @@ export const TeachersOnboardingManagement: React.FC<{
     loadData();
   }, []);
 
-  const filteredTeachers = teachers.filter(
-    (t) =>
-      t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (t.bank?.bank_name || '').toLowerCase().includes(searchQuery.toLowerCase())
+  const q = searchQuery.trim().toLowerCase();
+  const filteredTeachers = teachers.filter((t) =>
+    [t.name, t.email, t.phone, t.profile?.specialty, t.bank?.bank_name]
+      .some((v) => (v || '').toString().toLowerCase().includes(q))
   );
 
   const handleToggleBankVerified = async (teacher: TeacherItem) => {
@@ -300,12 +299,34 @@ export const TeachersOnboardingManagement: React.FC<{
     }
   };
 
+  // The saved PDF link only lived in the teacher's browser; rebuild the PDF from the signature.
+  const downloadContract = (teacher: TeacherItem) => {
+    const c = teacher.contract;
+    if (!c) return;
+    const url = URL.createObjectURL(
+      buildTeacherContractPdf({
+        teacherId: teacher.id,
+        signedName: c.signed_name,
+        signedEmail: c.signed_email,
+        signedAt: c.signed_at,
+        ipAddress: c.ip_address,
+      }),
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `عقد_${teacher.name}.pdf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
   const getStatusBadge = (st: string) => {
     switch (st) {
       case 'active':
         return <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200">نشط ومعتمد</Badge>;
       case 'policy_signed':
         return <Badge className="bg-blue-50 text-blue-700 border-blue-200">وقع الاتفاقية</Badge>;
+      case 'payout_selected':
+        return <Badge className="bg-violet-50 text-violet-700 border-violet-200">اختار نموذج الأرباح</Badge>;
       case 'bank_submitted':
         return <Badge className="bg-amber-50 text-amber-800 border-amber-300">أدخل البيانات البنكية</Badge>;
       default:
@@ -338,7 +359,7 @@ export const TeachersOnboardingManagement: React.FC<{
             <div>
               <p className="text-xs text-slate-500 font-medium">الموقعون على السياسات</p>
               <h3 className="text-2xl font-bold text-emerald-700 mt-1">
-                {teachers.filter((t) => t.status === 'policy_signed' || t.status === 'active').length}
+                {teachers.filter((t) => !!t.contract || t.status === 'active').length}
               </h3>
             </div>
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
@@ -411,7 +432,7 @@ export const TeachersOnboardingManagement: React.FC<{
             <div className="relative w-full sm:w-80">
               <Search className="w-4 h-4 absolute end-3 top-3 text-slate-400" />
               <Input
-                placeholder="ابحث بالاسم، الإيميل، أو البنك..."
+                placeholder="ابحث بالاسم، الإيميل، الجوال، التخصص أو البنك..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="bg-white border-slate-300 text-slate-900 text-xs h-10"
@@ -445,9 +466,25 @@ export const TeachersOnboardingManagement: React.FC<{
                   filteredTeachers.map((teacher) => (
                     <TableRow key={teacher.id} className="border-slate-100 hover:bg-slate-50/70">
                       <TableCell className="text-start">
-                        <div className="font-bold text-slate-900 text-sm">{teacher.name}</div>
+                        <button
+                          type="button"
+                          onClick={() => setProfileTeacher(teacher)}
+                          className="font-bold text-slate-900 text-sm hover:text-amber-700 hover:underline text-start"
+                        >
+                          {teacher.name}
+                        </button>
                         <div className="text-xs text-slate-500 font-mono">{teacher.email}</div>
-                        {teacher.phone && <div className="text-[11px] text-slate-400 mt-0.5">{teacher.phone}</div>}
+                        {teacher.phone && <div className="text-[11px] text-slate-400 mt-0.5" dir="ltr">{teacher.phone}</div>}
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {teacher.profile?.specialty && (
+                            <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] px-1.5 py-0">{teacher.profile.specialty}</Badge>
+                          )}
+                          {teacher.store?.signup?.source && (
+                            <Badge className="bg-amber-50 text-amber-800 border-amber-200 text-[10px] px-1.5 py-0">
+                              {SOURCE_SHORT[teacher.store.signup.source]}
+                            </Badge>
+                          )}
+                        </div>
                       </TableCell>
 
                       <TableCell className="text-start">{getStatusBadge(teacher.status)}</TableCell>
@@ -503,6 +540,15 @@ export const TeachersOnboardingManagement: React.FC<{
 
                       <TableCell className="text-start">
                         <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setProfileTeacher(teacher)}
+                            className="text-xs border-slate-300 text-slate-700 hover:bg-slate-100 h-8"
+                          >
+                            <Eye className="w-3.5 h-3.5 me-1 text-amber-600" />
+                            الملف الكامل
+                          </Button>
                           {teacher.bank && (
                             <Button
                               variant="outline"
@@ -870,8 +916,8 @@ export const TeachersOnboardingManagement: React.FC<{
                 </span>
               </div>
               <div className="flex justify-between py-1">
-                <span className="text-slate-500 font-semibold">البصمة الرقمية:</span>
-                <span className="font-mono text-emerald-700 font-bold">SHA256-DIGITAL-VERIFIED</span>
+                <span className="text-slate-500 font-semibold">الاسم كما وقّعه:</span>
+                <span className="font-bold text-slate-900">{selectedContractTeacher?.contract?.signed_name || '—'}</span>
               </div>
             </div>
 
@@ -884,15 +930,15 @@ export const TeachersOnboardingManagement: React.FC<{
               >
                 إغلاق
               </Button>
-              {selectedContractTeacher?.contractUrl && (
-                <a
-                  href={selectedContractTeacher.contractUrl}
-                  download={`عقد_${selectedContractTeacher.name}.pdf`}
+              {selectedContractTeacher?.contract && (
+                <button
+                  type="button"
+                  onClick={() => downloadContract(selectedContractTeacher)}
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 px-4 py-2 rounded-lg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   تحميل نسخة العقد PDF
-                </a>
+                </button>
               )}
             </div>
           </div>
@@ -969,6 +1015,8 @@ export const TeachersOnboardingManagement: React.FC<{
           </form>
         </DialogContent>
       </Dialog>
+
+      <TeacherFullProfileDialog teacher={profileTeacher} onOpenChange={(open) => !open && setProfileTeacher(null)} />
     </div>
   );
 };

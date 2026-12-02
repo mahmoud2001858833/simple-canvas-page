@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Loader2, ChevronRight, ChevronLeft, HelpCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { getTeacherExperienceText, syncTeacherDataToCloud } from '@/lib/teacherLifecycleService';
 
 interface Props {
   onCompleted: () => void;
@@ -111,6 +112,30 @@ export const InstructorProfileWizard = ({ onCompleted }: Props) => {
 
   const set = (k: string, v: string) => setForm((p) => ({ ...p, [k]: v }));
 
+  // Start from what the teacher already gave at signup, so nothing has to be typed twice.
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+      if (cancelled || !data) return;
+      const p = data as Record<string, unknown>;
+      const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+      setForm((prev) => {
+        const next = { ...prev };
+        for (const k of Object.keys(prev) as (keyof typeof prev)[]) {
+          if (prev[k]) continue;
+          if (k === 'teaching_experience_details') next[k] = getTeacherExperienceText(p.teaching_experience_details) || str(p.bio);
+          else if (k === 'offers_research_services') next[k] = p[k] === true ? (isRTL ? 'نعم' : 'Yes') : p[k] === false ? (isRTL ? 'لا' : 'No') : '';
+          else if (k === 'expected_students_count') next[k] = p[k] ? str(p[k]) : '';
+          else next[k] = str(p[k]);
+        }
+        return next;
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, isRTL]);
+
   const step1Valid =
     form.residence_country.trim().length >= 2 &&
     form.nationality.trim().length >= 2 &&
@@ -155,7 +180,6 @@ export const InstructorProfileWizard = ({ onCompleted }: Props) => {
           institution_name: parsed.data.institution_name,
           specialty: parsed.data.specialty,
           teaching_experience_years: parsed.data.teaching_experience_years,
-          teaching_experience_details: parsed.data.teaching_experience_details,
           availability_to_start: parsed.data.availability_to_start,
           expected_students_count: parsed.data.expected_students_count,
           offers_research_services: /^(نعم|yes|y|true)$/i.test(parsed.data.offers_research_services.trim()),
@@ -163,6 +187,10 @@ export const InstructorProfileWizard = ({ onCompleted }: Props) => {
         } as any)
         .eq('id', user?.id as string);
       if (error) throw error;
+      // The experience text shares its column with the teacher's contract/bank/payout record.
+      await syncTeacherDataToCloud(user?.id as string, {
+        experience_details: parsed.data.teaching_experience_details,
+      });
       onCompleted();
     } catch (e) {
       console.error(e);

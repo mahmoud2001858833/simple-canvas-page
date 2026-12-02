@@ -16,7 +16,8 @@ import { z } from 'zod';
 import { normalizeEmail, isValidEmail as isUsableEmail } from '@/lib/email';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import { useProfileFieldsRequired } from '@/hooks/useProfileFieldsRequired';
-import { sendLifecycleEmail, upsertTeacherLifecycleProfile, syncTeacherDataToCloud } from '@/lib/teacherLifecycleService';
+import { finalizePendingTeacherJoin, type TeacherSignupMetadata } from '@/lib/teacherJoinService';
+import { savePendingCertificates } from '@/lib/pendingTeacherFiles';
 
 
 // Validation schema
@@ -345,8 +346,33 @@ const Signup = () => {
     // دمج كود البلد مع رقم الهاتف
     const fullPhone = phone ? `${selectedCountry} ${phone}` : '';
 
+    // Teacher answers ride in the account metadata and are saved on the first sign-in,
+    // because a new account has no session until its email is confirmed.
+    let extraMetadata: Record<string, unknown> | undefined;
+    if (selectedRole === 'instructor') {
+      const teacherSignup: TeacherSignupMetadata = {
+        specialty: specialty.trim(),
+        academic_degree: academicDegree,
+        teaching_year: selectedYear,
+        certificate_titles: certificates.map((c) => c.title),
+      };
+      extraMetadata = { teacher_signup: teacherSignup };
+      if (certificates.length > 0) {
+        await savePendingCertificates(
+          normalizeEmail(email),
+          certificates.map((c) => ({
+            id: c.id,
+            title: c.title,
+            fileName: c.fileName || c.title,
+            fileData: c.fileData || '',
+            fileSize: c.fileSize || 0,
+          })),
+        ).catch((e) => console.warn('Could not keep certificates for first sign-in:', e));
+      }
+    }
+
     try {
-      const { error, selectedRole: registeredRole } = await signUp(normalizeEmail(email), password, fullName.trim(), selectedRole, fullPhone);
+      const { error, selectedRole: registeredRole } = await signUp(normalizeEmail(email), password, fullName.trim(), selectedRole, fullPhone, extraMetadata);
 
       if (error) {
         // Translate common Supabase errors
@@ -379,41 +405,14 @@ const Signup = () => {
                 if (selectedYear) updateData.study_year = selectedYear;
                 if (academicDegree) updateData.academic_degree = academicDegree;
                 if (academicYear) updateData.academic_year = academicYear;
-              } else {
-                if (selectedYear) updateData.teaching_year = selectedYear;
-                if (specialty.trim()) updateData.specialty = specialty.trim();
               }
               if (Object.keys(updateData).length > 0) {
                 await supabase.from('profiles').update(updateData).eq('id', newUser.id);
               }
 
-              // If instructor, initialize teacher lifecycle profile & send welcome email with handbook
+              // With a session already (no email confirmation), save the teacher answers now.
               if (selectedRole === 'instructor') {
-                await upsertTeacherLifecycleProfile({
-                  id: newUser.id,
-                  full_name: fullName.trim(),
-                  email: normalizeEmail(email),
-                  onboarding_status: 'registered',
-                }).catch(() => {});
-
-                // Save optional certificates if provided
-                if (certificates.length > 0) {
-                  const formattedCerts = certificates.map(c => ({
-                    id: c.id,
-                    title: c.title,
-                    file_url: c.fileData || '',
-                    file_name: c.fileName || '',
-                    file_size: c.fileSize || 0,
-                    uploaded_at: new Date().toISOString(),
-                  }));
-                  await syncTeacherDataToCloud(newUser.id, { certificates: formattedCerts }).catch(() => {});
-                }
-
-                await sendLifecycleEmail({
-                  type: 'teacher_welcome',
-                  toEmail: normalizeEmail(email),
-                  toName: fullName.trim(),
-                }).catch(() => {});
+                await finalizePendingTeacherJoin(newUser);
               }
             }
           } catch (e) {
