@@ -93,7 +93,7 @@ const Navbar = () => {
           {/* Logo */}
           <Link to="/" className="flex items-center gap-3 group">
             <motion.img
-              src="/logo.webp"
+              src="/logo-192.png"
               alt="Josoorkom - جسوركم"
               width={80}
               height={80}

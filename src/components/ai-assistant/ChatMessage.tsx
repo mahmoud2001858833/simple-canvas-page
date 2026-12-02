@@ -1,4 +1,4 @@
-import { MathMarkdown } from "@/components/ai/MathMarkdown";
+import { MathMarkdown } from "@/components/ai/LazyMathMarkdown";
 import { motion } from "framer-motion";
 import { Bot, User, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";

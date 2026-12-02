@@ -12,6 +12,7 @@ import { ChatInput } from "./ChatInput";
 import { QuickActions } from "./QuickActions";
 import { supabase } from "@/integrations/supabase/client";
 import { proxyChatFetch } from "@/lib/geminiProxy";
+import { registerChatWidgetOpener } from "./chatWidgetControl";
 
 interface Course {
   id: string;
@@ -37,14 +38,7 @@ const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-assistant
 const JOSOORCOM_AI_KEY = "";
 const JOSOORCOM_BACKUP_KEY = "";
 
-// Global state for opening chat from outside
-let globalSetIsOpen: ((open: boolean) => void) | null = null;
-
-export function openChatWidget() {
-  if (globalSetIsOpen) {
-    globalSetIsOpen(true);
-  }
-}
+export { openChatWidget } from "./chatWidgetControl";
 
 export function ChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
@@ -72,9 +66,9 @@ export function ChatWidget() {
 
   // Register global setter
   useEffect(() => {
-    globalSetIsOpen = setIsOpen;
+    registerChatWidgetOpener(setIsOpen);
     return () => {
-      globalSetIsOpen = null;
+      registerChatWidgetOpener(null);
     };
   }, []);
 

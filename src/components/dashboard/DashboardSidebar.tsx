@@ -3,7 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Link, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useUnreadMessages } from '@/hooks/useUnreadMessages';
-import { openChatWidget } from '@/components/ai-assistant/ChatWidget';
+import { openChatWidget } from '@/components/ai-assistant/chatWidgetControl';
 import {
   GraduationCap,
   LayoutDashboard,
@@ -70,7 +70,7 @@ import {
   getToolsByDepartment,
   searchAdminTools,
 } from '@/lib/adminNavigation';
-import logoImg from '@/assets/logo.png';
+const logoImg = '/logo-192.png';
 
 const HelpBubble = ({ text }: { text: string }) => (
   <Popover>

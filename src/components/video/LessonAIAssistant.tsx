@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { MathMarkdown } from "@/components/ai/MathMarkdown";
+import { MathMarkdown } from "@/components/ai/LazyMathMarkdown";
 import { proxyChatFetch } from "@/lib/geminiProxy";
 
 interface Message {

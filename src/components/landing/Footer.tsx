@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Mail, Phone, MapPin } from 'lucide-react';
-import { openChatWidget } from '@/components/ai-assistant/ChatWidget';
+import { openChatWidget } from '@/components/ai-assistant/chatWidgetControl';
 import { useSocialLinks } from '@/hooks/useSocialLinks';
 import { getPlatform } from '@/lib/socialPlatforms';
 
@@ -34,7 +34,7 @@ const Footer = () => {
           {/* Brand */}
           <div className="lg:col-span-1">
             <Link to="/" className="flex items-center gap-3 mb-6">
-              <img src="/logo.webp" alt="Logo" width={48} height={48} loading="lazy" decoding="async" className="w-12 h-12 rounded-lg object-contain bg-white/10 p-1" />
+              <img src="/logo-192.png" alt="Logo" width={48} height={48} loading="lazy" decoding="async" className="w-12 h-12 rounded-lg object-contain bg-white/10 p-1" />
               <span className="text-2xl font-bold text-gradient-gold">{t.hero.title}</span>
             </Link>
             <p className="text-white/60 mb-6 leading-relaxed">

@@ -7,7 +7,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@/components/ui/accordion';
-import { openChatWidget } from '@/components/ai-assistant/ChatWidget';
+import { openChatWidget } from '@/components/ai-assistant/chatWidgetControl';
 
 const FAQSection = () => {
   const { language } = useLanguage();

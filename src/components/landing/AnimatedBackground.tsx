@@ -14,7 +14,7 @@ const AnimatedBackground = () => {
 
       {/* Gold orb - larger and more prominent */}
       <div 
-        className="absolute rounded-full blur-3xl animate-pulse"
+        className="absolute rounded-full motion-safe:animate-pulse"
         style={{
           left: '15%',
           top: '25%',
@@ -27,7 +27,7 @@ const AnimatedBackground = () => {
       
       {/* Green orb - enhanced */}
       <div 
-        className="absolute rounded-full blur-3xl animate-pulse"
+        className="absolute rounded-full motion-safe:animate-pulse"
         style={{
           left: '65%',
           top: '15%',
@@ -41,7 +41,7 @@ const AnimatedBackground = () => {
       
       {/* Second gold orb */}
       <div 
-        className="absolute rounded-full blur-3xl animate-pulse"
+        className="absolute rounded-full motion-safe:animate-pulse"
         style={{
           left: '75%',
           top: '55%',
@@ -55,7 +55,7 @@ const AnimatedBackground = () => {
       
       {/* Blue accent orb - subtle */}
       <div 
-        className="absolute rounded-full blur-3xl animate-pulse"
+        className="absolute rounded-full motion-safe:animate-pulse"
         style={{
           left: '40%',
           top: '70%',
@@ -69,7 +69,7 @@ const AnimatedBackground = () => {
       
       {/* Emerald/Teal orb */}
       <div 
-        className="absolute rounded-full blur-3xl animate-pulse"
+        className="absolute rounded-full motion-safe:animate-pulse"
         style={{
           left: '10%',
           top: '65%',

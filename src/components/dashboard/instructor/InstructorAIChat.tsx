@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Send, Bot, User, ImagePlus, X, Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { MathMarkdown } from "@/components/ai/MathMarkdown";
+import { MathMarkdown } from "@/components/ai/LazyMathMarkdown";
 import { proxyChatFetch } from "@/lib/geminiProxy";
 
 type Message = { role: 'user' | 'assistant'; content: string; image?: string };

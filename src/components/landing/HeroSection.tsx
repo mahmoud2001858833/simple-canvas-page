@@ -164,8 +164,7 @@ const HeroSection = () => {
               >
                 <div className="bg-white rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.12)] p-3 border border-accent/20 ring-1 ring-accent/10">
                   <OptimizedImage 
-                    src="/logo.webp"
-                    webpSrc="/logo.webp"
+                    src="/logo-192.png"
                     alt={language === 'ar' ? "شعار جسوركم" : "Josoorkom Logo"}
                     width={80}
                     height={80}
