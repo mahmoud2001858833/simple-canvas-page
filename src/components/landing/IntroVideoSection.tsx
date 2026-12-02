@@ -164,7 +164,7 @@ const IntroVideoSection = () => {
               muted={muted}
               loop
               playsInline
-              preload="metadata"
+              preload="none"
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
               onTimeUpdate={handleTimeUpdate}

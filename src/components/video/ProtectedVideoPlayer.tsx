@@ -1,4 +1,4 @@
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import { useEffect, useRef, useState, forwardRef, useImperativeHandle, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -386,22 +386,25 @@ export const ProtectedVideoPlayer = forwardRef<ProtectedVideoPlayerRef, Protecte
       video.poster = poster;
     }
     if (!src) return;
+    let cancelled = false;
     const isHls = src.includes(".m3u8") || src.includes("/hls/");
-    if (isHls) {
-      if (Hls.isSupported()) {
-        if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    if (isHls && video.canPlayType("application/vnd.apple.mpegurl")) {
+      // iPhone/iPad/Safari play HLS natively, so they never download hls.js (~1.4 MB).
+      if (video.src !== src) video.src = src;
+    } else if (isHls) {
+      import("hls.js").then(({ default: Hls }) => {
+        if (cancelled || !Hls.isSupported()) return;
         const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
         hls.loadSource(src);
         hls.attachMedia(video);
         hlsRef.current = hls;
-      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        if (video.src !== src) video.src = src;
-      }
+      });
     } else {
-      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       if (video.src !== src) video.src = src;
     }
     return () => {
+      cancelled = true;
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
     };
   }, [src, poster]);
