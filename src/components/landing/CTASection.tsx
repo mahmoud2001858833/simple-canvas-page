@@ -1,162 +1,131 @@
-import { useRef } from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
-import { Button } from '@/components/ui/button';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { Rocket, Sparkles } from 'lucide-react';
+import { ArrowLeft, Award, CalendarClock, LayoutDashboard, ShieldCheck, UserPlus } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useAuth } from '@/contexts/AuthContext';
+
+/** Suspension-bridge line drawing: the platform's name means "your bridges". */
+function BridgeArt({ animate }: { animate: boolean }) {
+  // Hangers between the main cable and the deck
+  const hangers = Array.from({ length: 13 }, (_, i) => {
+    const x = 150 + i * 55;
+    // cable: quadratic from (80,170) via control (480,-30) to (880,170)
+    const t = (x - 80) / 800;
+    const y = (1 - t) * (1 - t) * 170 + 2 * (1 - t) * t * -30 + t * t * 170;
+    return { x, y };
+  });
+  const draw = (delay: number, duration = 1.4) =>
+    animate
+      ? {
+          initial: { pathLength: 0, opacity: 0 },
+          whileInView: { pathLength: 1, opacity: 1 },
+          viewport: { once: true, margin: '-80px' },
+          transition: { duration, delay, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+        }
+      : {};
+
+  return (
+    <svg viewBox="0 0 960 230" className="h-auto w-full" aria-hidden="true" fill="none">
+      <defs>
+        <linearGradient id="cta-gold" x1="0" x2="1">
+          <stop offset="0" stopColor="hsl(43 82% 56%)" stopOpacity="0.2" />
+          <stop offset="0.5" stopColor="hsl(43 90% 62%)" stopOpacity="0.95" />
+          <stop offset="1" stopColor="hsl(43 82% 56%)" stopOpacity="0.2" />
+        </linearGradient>
+      </defs>
+      {/* towers */}
+      <motion.path d="M80 200 V120 M880 200 V120" stroke="hsl(43 82% 56% / 0.55)" strokeWidth="3" strokeLinecap="round" {...draw(0, 0.6)} />
+      {/* main cable */}
+      <motion.path d="M80 170 Q480 -30 880 170" stroke="url(#cta-gold)" strokeWidth="3" strokeLinecap="round" {...draw(0.3)} />
+      {/* hangers */}
+      {hangers.map((h, i) => (
+        <motion.path
+          key={h.x}
+          d={`M${h.x} ${h.y.toFixed(1)} V170`}
+          stroke="hsl(43 82% 56% / 0.35)"
+          strokeWidth="1.5"
+          {...draw(0.9 + i * 0.04, 0.5)}
+        />
+      ))}
+      {/* deck */}
+      <motion.path d="M0 170 H960" stroke="hsl(160 60% 45% / 0.45)" strokeWidth="2" {...draw(0.1, 1.2)} />
+      {/* water reflection */}
+      <path d="M140 205 H820 M260 220 H700" stroke="hsl(160 60% 45% / 0.12)" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 const CTASection = () => {
   const { language, t } = useLanguage();
-  const sectionRef = useRef<HTMLElement>(null);
-  
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ["start end", "end start"]
-  });
+  const { user } = useAuth();
+  const reduceMotion = useReducedMotion();
+  const isAr = language === 'ar';
 
-  // Parallax transforms
-  const backgroundY = useTransform(scrollYProgress, [0, 1], [-50, 50]);
-  const contentY = useTransform(scrollYProgress, [0, 1], [50, -50]);
-  const leftGlowX = useTransform(scrollYProgress, [0, 1], [-100, 100]);
-  const rightGlowX = useTransform(scrollYProgress, [0, 1], [100, -100]);
-  const scale = useTransform(scrollYProgress, [0, 0.5, 1], [0.9, 1, 0.9]);
-  const rotate = useTransform(scrollYProgress, [0, 1], [-5, 5]);
+  const badges = [
+    { icon: ShieldCheck, text: isAr ? 'دفع آمن عبر مدى وفيزا وماستركارد' : 'Secure payment with mada, Visa and Mastercard' },
+    { icon: CalendarClock, text: isAr ? 'تقسيط شهري مريح' : 'Easy monthly installments' },
+    { icon: Award, text: isAr ? 'شهادات معتمدة' : 'Certified courses' },
+  ];
+
+  const primaryClass =
+    'btn-gold inline-flex h-14 items-center justify-center gap-2 rounded-xl px-8 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(162_48%_6%)]';
 
   return (
-    <section ref={sectionRef} className="py-24 relative overflow-hidden">
-      {/* Background */}
-      <motion.div 
-        className="absolute inset-0 bg-gradient-to-br from-emerald-950 via-teal-900 to-green-950" 
-        style={{ y: backgroundY }}
-      />
-      
-      {/* Animated Background Elements with Parallax */}
-      <motion.div
-        className="absolute top-10 left-10 w-64 h-64 rounded-full bg-accent/15 blur-3xl"
-        style={{ x: leftGlowX }}
-        animate={{
-          scale: [1, 1.2, 1],
-          opacity: [0.3, 0.5, 0.3],
-        }}
-        transition={{
-          duration: 5,
-          repeat: Infinity,
-          ease: 'easeInOut',
-        }}
-      />
-      <motion.div
-        className="absolute bottom-10 right-10 w-80 h-80 rounded-full bg-emerald-500/15 blur-3xl"
-        style={{ x: rightGlowX }}
-        animate={{
-          scale: [1, 1.3, 1],
-          opacity: [0.2, 0.4, 0.2],
-        }}
-        transition={{
-          duration: 6,
-          repeat: Infinity,
-          ease: 'easeInOut',
-          delay: 1,
-        }}
-      />
-      
-      {/* Additional Parallax Decorations */}
-      <motion.div
-        className="absolute top-1/4 right-1/4 w-4 h-4 rounded-full bg-accent/60"
-        style={{ y: useTransform(scrollYProgress, [0, 1], [-30, 30]), rotate }}
-      />
-      <motion.div
-        className="absolute bottom-1/4 left-1/4 w-6 h-6 rounded-full bg-emerald-500/50"
-        style={{ y: useTransform(scrollYProgress, [0, 1], [30, -30]) }}
-      />
-      <motion.div
-        className="absolute top-1/3 left-1/3 w-3 h-3 rounded-full bg-teal-400/50"
-        style={{ y: useTransform(scrollYProgress, [0, 1], [-20, 20]) }}
+    <section className="relative overflow-hidden bg-[hsl(162_48%_6%)] px-4 py-20 md:py-28">
+      {/* soft light behind the bridge */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3"
+        style={{ background: 'radial-gradient(60% 70% at 50% 100%, hsl(160 70% 30% / 0.35), transparent 70%)' }}
       />
 
-      {/* Content */}
-      <motion.div 
-        className="container mx-auto px-4 relative z-10"
-        style={{ y: contentY, scale }}
-      >
-        <motion.div
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6 }}
-          className="text-center max-w-3xl mx-auto"
-        >
-          {/* Icon with Parallax Rotation */}
-          <motion.div
-            initial={{ scale: 0 }}
-            whileInView={{ scale: 1 }}
-            viewport={{ once: true }}
-            transition={{ type: 'spring', stiffness: 200, delay: 0.2 }}
-            style={{ rotate }}
-            className="w-20 h-20 mx-auto mb-8 rounded-2xl bg-gradient-gold flex items-center justify-center shadow-gold"
-          >
-            <Rocket className="w-10 h-10 text-primary-foreground" />
-          </motion.div>
+      <div className="container relative mx-auto max-w-5xl">
+        <div className="relative overflow-hidden rounded-[2rem] border border-accent/20 bg-gradient-to-b from-[hsl(163_40%_11%)] to-[hsl(162_45%_7%)] px-6 pt-12 shadow-[0_30px_80px_-30px_hsl(160_80%_4%)] md:px-14 md:pt-16">
+          <div className="relative z-10 mx-auto max-w-2xl text-center">
+            <h2 className="text-balance text-3xl font-bold leading-tight text-white md:text-5xl md:leading-[1.15]">
+              {isAr ? 'ابدأ رحلتك التعليمية اليوم' : 'Start your learning journey today'}
+            </h2>
+            <p className="mx-auto mt-5 max-w-xl text-pretty text-base leading-relaxed text-white/70 md:text-lg">
+              {isAr
+                ? 'انضم إلى آلاف الطلاب الذين يحققون أهدافهم الأكاديمية معنا. سجّل الآن واحصل على خصم 20% على أول مادة.'
+                : 'Join thousands of students reaching their academic goals with us. Sign up now and get 20% off your first course.'}
+            </p>
 
-          {/* Title */}
-          <h2 className="text-3xl md:text-5xl font-bold text-white mb-6">
-            {language === 'ar' ? 'ابدأ رحلتك التعليمية اليوم' : 'Start Your Learning Journey Today'}
-          </h2>
-
-          {/* Description */}
-          <p className="text-xl text-white/70 mb-10 leading-relaxed">
-            {language === 'ar'
-              ? 'انضم إلى آلاف الطلاب الذين يحققون أهدافهم الأكاديمية معنا. سجّل الآن واحصل على خصم 20% على أول مادة!'
-              : 'Join thousands of students achieving their academic goals with us. Register now and get 20% off on your first course!'}
-          </p>
-
-          {/* CTA Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link to="/signup">
-              <Button 
-                size="lg" 
-                className="btn-gold text-lg px-10 py-7 group"
+            <div className="mt-9 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+              {user ? (
+                <Link to="/dashboard" className={primaryClass}>
+                  <LayoutDashboard className="h-5 w-5" />
+                  {t.nav.dashboard}
+                </Link>
+              ) : (
+                <Link to="/signup" className={primaryClass}>
+                  <UserPlus className="h-5 w-5" />
+                  {t.nav.signup}
+                </Link>
+              )}
+              <Link
+                to="/courses"
+                className="group inline-flex h-14 items-center justify-center gap-2 rounded-xl border border-white/25 px-8 text-base font-semibold text-white transition-colors hover:border-accent/60 hover:bg-white/5 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <Sparkles className="w-5 h-5 ltr:mr-2 rtl:ml-2 group-hover:rotate-12 transition-transform" />
-                {t.nav.signup}
-              </Button>
-            </Link>
-            <Link to="/courses">
-              <Button 
-                size="lg" 
-                variant="outline" 
-                className="text-lg px-10 py-7 border-white/30 text-white hover:bg-white/10"
-              >
-                {t.nav.courses}
-              </Button>
-            </Link>
+                {isAr ? 'تصفّح الدورات' : 'Browse courses'}
+                <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1 ltr:rotate-180" />
+              </Link>
+            </div>
+
+            <ul className="mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/60">
+              {badges.map(({ icon: Icon, text }) => (
+                <li key={text} className="flex items-center gap-2">
+                  <Icon className="h-4 w-4 shrink-0 text-accent" />
+                  {text}
+                </li>
+              ))}
+            </ul>
           </div>
 
-          {/* Trust Badges */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            whileInView={{ opacity: 1 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.4 }}
-            className="mt-12 flex flex-wrap items-center justify-center gap-8 text-white/50"
-          >
-            {[
-              { icon: '🔒', text: language === 'ar' ? 'دفع آمن' : 'Secure Payment' },
-              { icon: '💳', text: language === 'ar' ? 'تقسيط مريح' : 'Easy Installments' },
-              { icon: '📜', text: language === 'ar' ? 'شهادات معتمدة' : 'Certified' },
-            ].map((badge, index) => (
-              <motion.div
-                key={index}
-                className="flex items-center gap-2"
-                whileHover={{ scale: 1.1, y: -2 }}
-                transition={{ duration: 0.2 }}
-              >
-                <span className="text-2xl">{badge.icon}</span>
-                <span>{badge.text}</span>
-              </motion.div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </motion.div>
+          <div className="relative -mx-6 mt-8 md:-mx-14 md:mt-4">
+            <BridgeArt animate={!reduceMotion} />
+          </div>
+        </div>
+      </div>
     </section>
   );
 };
