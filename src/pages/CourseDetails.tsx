@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { InstallmentCountdown, useMonthlyPlan } from '@/components/installments/InstallmentCountdown';
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -299,6 +300,8 @@ const CourseDetails = () => {
     enabled: !!courseUUID && !!user,
   });
 
+  const { data: monthlyPlan } = useMonthlyPlan(courseUUID, user?.id);
+
   // Fetch user's paid payments for this course (handles cumulative installments & immediate access)
   const { data: paidCoursePayments = [] } = useQuery({
     queryKey: ["user-course-paid-payments", courseUUID, user?.id],
@@ -536,7 +539,7 @@ const CourseDetails = () => {
 
   if (courseLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="dark theme-josoor min-h-screen bg-background text-foreground flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
       </div>
     );
@@ -544,7 +547,7 @@ const CourseDetails = () => {
 
   if (!course) {
     return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center">
+      <div className="dark theme-josoor min-h-screen bg-background text-foreground flex flex-col items-center justify-center">
         <GraduationCap className="h-16 w-16 text-muted-foreground mb-4" />
         <h1 className="text-2xl font-bold mb-2">{isRTL ? "الدورة غير موجود" : "Course Not Found"}</h1>
         <Button asChild variant="outline" className="mt-4">
@@ -584,9 +587,9 @@ const CourseDetails = () => {
       {courseJsonLd && <script type="application/ld+json">{JSON.stringify(courseJsonLd)}</script>}
     </Helmet>
     <OnboardingTooltip />
-    <div className={`min-h-screen bg-background ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
+    <div className={`dark theme-josoor min-h-screen bg-background text-foreground ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
       {/* Header */}
-      <div className="bg-gradient-to-r from-primary to-primary/80 text-primary-foreground py-12">
+      <div className="josoor-hero text-white py-12">
         <div className="container mx-auto px-4">
           <Button
             variant="ghost"
@@ -649,7 +652,7 @@ const CourseDetails = () => {
 
             {/* Enrollment Card */}
             <div className="lg:col-span-1">
-              <Card className="bg-background text-foreground sticky top-4" data-onboarding="course-enroll">
+              <Card className="bg-card text-foreground sticky top-4 border-accent/25 shadow-gold" data-onboarding="course-enroll">
                 {course.thumbnail_url ? (
                   <img src={course.thumbnail_url} alt={isRTL ? course.title_ar : course.title} className="w-full h-48 object-cover rounded-t-lg" />
                 ) : (
@@ -665,6 +668,8 @@ const CourseDetails = () => {
                       <span className="text-lg text-muted-foreground line-through">{course.original_price}</span>
                     )}
                   </div>
+
+                  <InstallmentCountdown plan={monthlyPlan} isRTL={isRTL} className="mb-4" />
 
                   {/* Installment info */}
                   {isEnrolledActive && paidPercentage < 100 && (

@@ -17,8 +17,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { CalendarClock, Search, Loader2, Users } from 'lucide-react';
+import { CalendarClock, Search, Loader2, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { InstallmentTracking, whatsappLink } from './InstallmentTracking';
 
 type PendingCfg = { enabled: boolean; months: number };
 
@@ -27,7 +28,6 @@ export const MonthlyInstallmentsManagement = () => {
   const isRTL = language === 'ar';
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
-  const [studentSearch, setStudentSearch] = useState('');
   const [pending, setPending] = useState<Record<string, PendingCfg>>({});
 
   const { data: courses = [], isLoading } = useQuery({
@@ -42,32 +42,6 @@ export const MonthlyInstallmentsManagement = () => {
       const { data, error } = await q;
       if (error) throw error;
       return data || [];
-    },
-  });
-
-  const { data: plans = [], isLoading: plansLoading } = useQuery({
-    queryKey: ['monthly-installment-plans'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('monthly_installments')
-        .select('*, courses:course_id(title, title_ar, price)')
-        .order('updated_at', { ascending: false })
-        .limit(500);
-      if (error) throw error;
-
-      const userIds = Array.from(new Set((data || []).map((p: any) => p.user_id)));
-      let profiles: any[] = [];
-      if (userIds.length) {
-        const { data: pf } = await supabase
-          .from('profiles')
-          .select('id, full_name, email, phone')
-          .in('id', userIds);
-        profiles = pf || [];
-      }
-      return (data || []).map((p: any) => ({
-        ...p,
-        profile: profiles.find((x) => x.id === p.user_id) || null,
-      }));
     },
   });
 
@@ -94,31 +68,6 @@ export const MonthlyInstallmentsManagement = () => {
     onError: (e: any) => toast.error(e?.message || 'Failed'),
   });
 
-  const fmtDate = (d: string | null) =>
-    d ? new Date(d).toLocaleDateString(isRTL ? 'ar-SA' : 'en-US') : '—';
-
-  const statusBadge = (p: any) => {
-    if (p.status === 'completed')
-      return <Badge className="bg-green-600">{isRTL ? 'مكتمل' : 'Completed'}</Badge>;
-    const expired = p.current_period_end && new Date(p.current_period_end) < new Date();
-    return expired ? (
-      <Badge variant="destructive">{isRTL ? 'منتهي - بانتظار الدفعة' : 'Expired - awaiting payment'}</Badge>
-    ) : (
-      <Badge variant="secondary">{isRTL ? 'نشط' : 'Active'}</Badge>
-    );
-  };
-
-  const filteredPlans = plans.filter((p: any) => {
-    if (!studentSearch.trim()) return true;
-    const s = studentSearch.toLowerCase();
-    return (
-      (p.profile?.full_name || '').toLowerCase().includes(s) ||
-      (p.profile?.email || '').toLowerCase().includes(s) ||
-      (p.courses?.title || '').toLowerCase().includes(s) ||
-      (p.courses?.title_ar || '').includes(studentSearch)
-    );
-  });
-
   return (
     <div className="space-y-6" dir={isRTL ? 'rtl' : 'ltr'}>
       <div>
@@ -133,10 +82,11 @@ export const MonthlyInstallmentsManagement = () => {
         </p>
       </div>
 
-      <Tabs defaultValue="config">
+      <Tabs defaultValue="students">
         <TabsList>
           <TabsTrigger value="config">{isRTL ? 'إعدادات الدورات' : 'Course Settings'}</TabsTrigger>
-          <TabsTrigger value="students">{isRTL ? 'الطلاب المقسّطون' : 'Installment Students'}</TabsTrigger>
+          <TabsTrigger value="students">{isRTL ? 'متابعة الأقساط الشهرية' : 'Monthly tracking'}</TabsTrigger>
+          <TabsTrigger value="partial">{isRTL ? 'الدفع الجزئي بالفصول' : 'Partial (chapters)'}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="config" className="mt-4">
@@ -246,82 +196,106 @@ export const MonthlyInstallmentsManagement = () => {
         </TabsContent>
 
         <TabsContent value="students" className="mt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Users className="w-5 h-5" />
-                {isRTL ? 'تفاصيل الطلاب المشتركين بالتقسيط' : 'Installment subscribers'}
-              </CardTitle>
-              <div className="relative max-w-md pt-2">
-                <Search className="absolute start-3 top-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  placeholder={isRTL ? 'ابحث باسم الطالب أو الدورة...' : 'Search student or course...'}
-                  value={studentSearch}
-                  onChange={(e) => setStudentSearch(e.target.value)}
-                  className="ps-10"
-                />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{isRTL ? 'الطالب' : 'Student'}</TableHead>
-                      <TableHead>{isRTL ? 'الدورة' : 'Course'}</TableHead>
-                      <TableHead>{isRTL ? 'التقدم' : 'Progress'}</TableHead>
-                      <TableHead>{isRTL ? 'قيمة الشهر' : 'Monthly'}</TableHead>
-                      <TableHead>{isRTL ? 'المدفوع / الإجمالي' : 'Paid / Total'}</TableHead>
-                      <TableHead>{isRTL ? 'ينتهي الوصول' : 'Access ends'}</TableHead>
-                      <TableHead>{isRTL ? 'الحالة' : 'Status'}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {plansLoading ? (
-                      <TableRow><TableCell colSpan={7} className="text-center py-6">…</TableCell></TableRow>
-                    ) : filteredPlans.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} className="text-center py-6 text-muted-foreground">
-                        {isRTL ? 'لا يوجد طلاب بالتقسيط الشهري' : 'No monthly installment students'}
-                      </TableCell></TableRow>
-                    ) : filteredPlans.map((p: any) => {
-                      const paidAmount = Number(p.monthly_amount || 0) * Number(p.months_paid || 0);
-                      const pct = Math.round((Number(p.months_paid || 0) / Math.max(1, Number(p.total_months || 1))) * 100);
-                      return (
-                        <TableRow key={p.id}>
-                          <TableCell>
-                            <div className="font-medium">{p.profile?.full_name || '—'}</div>
-                            <div className="text-xs text-muted-foreground">{p.profile?.email}</div>
-                            {p.profile?.phone && (
-                              <div className="text-xs text-muted-foreground" dir="ltr">{p.profile.phone}</div>
-                            )}
-                          </TableCell>
-                          <TableCell className="max-w-xs truncate">
-                            {isRTL ? p.courses?.title_ar : p.courses?.title}
-                          </TableCell>
-                          <TableCell className="min-w-[140px]">
-                            <div className="text-xs mb-1">
-                              {isRTL
-                                ? `${p.months_paid} من ${p.total_months} شهر`
-                                : `${p.months_paid} of ${p.total_months} months`}
-                            </div>
-                            <Progress value={pct} className="h-2" />
-                          </TableCell>
-                          <TableCell>{Number(p.monthly_amount || 0).toLocaleString()} {isRTL ? 'ر.س' : 'SAR'}</TableCell>
-                          <TableCell>
-                            {paidAmount.toLocaleString()} / {Number(p.total_amount || 0).toLocaleString()}
-                          </TableCell>
-                          <TableCell>{p.status === 'completed' ? (isRTL ? 'دائم' : 'Permanent') : fmtDate(p.current_period_end)}</TableCell>
-                          <TableCell>{statusBadge(p)}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+          <InstallmentTracking />
+        </TabsContent>
+
+        <TabsContent value="partial" className="mt-4">
+          <PartialInstallmentsTable />
         </TabsContent>
       </Tabs>
     </div>
   );
 };
+
+/** Students who paid part of a course (33% / 66% / bundle 50%) and unlock chapters by what they paid. */
+function PartialInstallmentsTable() {
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ['partial-installment-students'],
+    queryFn: async () => {
+      const { data: enr, error } = await supabase
+        .from('enrollments')
+        .select('id, user_id, course_id, paid_percentage, enrolled_at, courses:course_id(title, title_ar, price)')
+        .eq('status', 'active')
+        .gt('paid_percentage', 0)
+        .lt('paid_percentage', 99.5)
+        .limit(1000);
+      if (error) throw error;
+      const list = enr || [];
+      if (!list.length) return [];
+      const userIds = Array.from(new Set(list.map((e: any) => e.user_id)));
+      const [{ data: pf }, { data: pays }] = await Promise.all([
+        supabase.from('profiles').select('id, full_name, full_name_ar, email, phone').in('id', userIds),
+        supabase.from('payments').select('user_id, course_id, amount, paid_at, created_at').eq('status', 'paid').in('user_id', userIds),
+      ]);
+      return list.map((e: any) => {
+        const mine = (pays || []).filter((p: any) => p.user_id === e.user_id && p.course_id === e.course_id);
+        const paid = mine.reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+        const last = mine.map((p: any) => p.paid_at || p.created_at).sort().pop() || null;
+        return { ...e, profile: (pf || []).find((p: any) => p.id === e.user_id) || null, paid, last };
+      }).sort((a: any, b: any) => Number(a.paid_percentage) - Number(b.paid_percentage));
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg">الطلاب الذين دفعوا جزءاً من الدورة</CardTitle>
+        <CardDescription>كل نسبة مدفوعة تفتح فصولاً من الدورة؛ باقي الفصول تفتح عند دفع القسط التالي. لا يوجد مؤقت لهذا النوع.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto" dir="rtl">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>الطالب</TableHead>
+                <TableHead>الدورة</TableHead>
+                <TableHead>نسبة الدفع</TableHead>
+                <TableHead>المدفوع / المتبقي</TableHead>
+                <TableHead>آخر دفعة</TableHead>
+                <TableHead className="text-center">تذكير</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                <TableRow><TableCell colSpan={6} className="py-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></TableCell></TableRow>
+              ) : rows.length === 0 ? (
+                <TableRow><TableCell colSpan={6} className="py-6 text-center text-muted-foreground">لا يوجد طلاب بدفع جزئي</TableCell></TableRow>
+              ) : rows.map((r: any) => {
+                const price = Number(r.courses?.price || 0);
+                const remaining = Math.max(0, price - r.paid);
+                const name = r.profile?.full_name_ar || r.profile?.full_name || '';
+                const course = r.courses?.title_ar || r.courses?.title || '';
+                const wa = whatsappLink(r.profile?.phone, `مرحباً ${name}، دفعت ${Math.round(Number(r.paid_percentage))}% من دورة «${course}» على جسوركم. لفتح باقي الفصول ادفع القسط التالي من هنا: https://www.josoorcom.com/checkout/${r.course_id}`);
+                return (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <div className="font-medium">{name || '—'}</div>
+                      <div className="text-xs text-muted-foreground">{r.profile?.email}</div>
+                    </TableCell>
+                    <TableCell className="max-w-[200px] truncate">{course}</TableCell>
+                    <TableCell className="min-w-[120px]">
+                      <div className="mb-1 text-xs">{Math.round(Number(r.paid_percentage))}%</div>
+                      <Progress value={Number(r.paid_percentage)} className="h-1.5" />
+                    </TableCell>
+                    <TableCell className="text-sm tabular-nums">
+                      <div>{r.paid} ر.س</div>
+                      <div className="text-xs text-muted-foreground">متبقي {remaining} ر.س</div>
+                    </TableCell>
+                    <TableCell className="text-xs">{r.last ? new Date(r.last).toLocaleDateString('ar-SA') : '—'}</TableCell>
+                    <TableCell className="text-center">
+                      {wa ? (
+                        <Button size="sm" variant="outline" asChild>
+                          <a href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle className="h-4 w-4 text-green-600" /></a>
+                        </Button>
+                      ) : <span className="text-xs text-muted-foreground">لا يوجد رقم</span>}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

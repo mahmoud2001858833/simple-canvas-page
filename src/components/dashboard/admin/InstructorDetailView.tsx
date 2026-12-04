@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Switch } from '@/components/ui/switch';
+import { toast } from 'sonner';
+import { TeacherEditDialog } from './TeacherEditDialog';
+import { setTeacherCardVisible } from '@/lib/teacherCards';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,7 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Search, Eye, Users, BookOpen, DollarSign, MessageSquare, LayoutDashboard, Loader2, FlaskConical, Calendar, CheckCircle2, XCircle, HelpCircle } from 'lucide-react';
+import { Search, Eye, Users, BookOpen, DollarSign, MessageSquare, LayoutDashboard, Loader2, FlaskConical, Calendar, CheckCircle2, XCircle, HelpCircle, Pencil } from 'lucide-react';
 import { InstructorStats } from '@/components/dashboard/instructor/InstructorStats';
 import { InstructorCourses } from '@/components/dashboard/instructor/InstructorCourses';
 import { InstructorStudents } from '@/components/dashboard/instructor/InstructorStudents';
@@ -21,6 +25,35 @@ export const InstructorDetailView = () => {
   const language = dir === 'rtl' ? 'ar' : 'en';
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedInstructor, setSelectedInstructor] = useState<any>(null);
+  const [editingInstructor, setEditingInstructor] = useState<any>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const qc = useQueryClient();
+
+  // Which teachers have a card shown on the home page
+  const { data: visibleCards = {} } = useQuery({
+    queryKey: ['admin-teacher-cards'],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from('teacher_cards').select('instructor_id, is_visible');
+      if (error) return {};
+      return Object.fromEntries((data || []).map((c: any) => [c.instructor_id, !!c.is_visible])) as Record<string, boolean>;
+    },
+  });
+
+  const toggleVisible = async (instructor: any, visible: boolean) => {
+    setTogglingId(instructor.id);
+    try {
+      await setTeacherCardVisible(instructor.id, visible, instructor);
+      await qc.invalidateQueries({ queryKey: ['admin-teacher-cards'] });
+      qc.invalidateQueries({ queryKey: ['public-teacher-cards'] });
+      toast.success(visible
+        ? (language === 'ar' ? 'البطاقة ظاهرة الآن في الرئيسية' : 'Card is now on the home page')
+        : (language === 'ar' ? 'تم إخفاء البطاقة من الرئيسية' : 'Card hidden from the home page'));
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const { data: instructors, isLoading } = useQuery({
     queryKey: ['admin-instructors-list'],
@@ -121,7 +154,7 @@ export const InstructorDetailView = () => {
         <div className="grid gap-4">
           {filteredInstructors.map((instructor) => (
             <Card key={instructor.id} className="hover:shadow-md transition-shadow">
-              <CardContent className="p-4 flex items-center gap-4">
+              <CardContent className="p-4 flex flex-wrap items-center gap-3 sm:gap-4">
                 <Avatar className="w-12 h-12">
                   <AvatarImage src={instructor.avatar_url || ''} />
                   <AvatarFallback className="bg-gradient-to-br from-primary to-secondary text-primary-foreground font-bold">
@@ -161,6 +194,18 @@ export const InstructorDetailView = () => {
                 <Badge variant="secondary" className="shrink-0">
                   {instructor.courseCount} {t.courses}
                 </Badge>
+                <label className="flex items-center gap-2 shrink-0 text-xs text-muted-foreground cursor-pointer">
+                  <Switch
+                    checked={!!visibleCards[instructor.id]}
+                    disabled={togglingId === instructor.id}
+                    onCheckedChange={(v) => toggleVisible(instructor, v)}
+                  />
+                  {language === 'ar' ? 'بالرئيسية' : 'On home'}
+                </label>
+                <Button size="sm" variant="outline" className="shrink-0" onClick={() => setEditingInstructor(instructor)}>
+                  <Pencil className="w-4 h-4 me-1" />
+                  {language === 'ar' ? 'تعديل' : 'Edit'}
+                </Button>
                 <Button
                   size="sm"
                   onClick={() => setSelectedInstructor(instructor)}
@@ -174,6 +219,8 @@ export const InstructorDetailView = () => {
           ))}
         </div>
       )}
+
+      <TeacherEditDialog teacher={editingInstructor} onOpenChange={(open) => !open && setEditingInstructor(null)} />
 
       {/* Instructor Dashboard Preview Dialog */}
       <Dialog open={!!selectedInstructor} onOpenChange={() => setSelectedInstructor(null)}>

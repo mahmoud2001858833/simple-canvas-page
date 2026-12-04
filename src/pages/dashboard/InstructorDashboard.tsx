@@ -26,9 +26,10 @@ const QuestionBankManager = lazy(() => import('@/components/dashboard/instructor
 const InstructorAssignedRequests = lazy(() => import('@/components/dashboard/instructor/InstructorAssignedRequests').then(m => ({ default: m.InstructorAssignedRequests })));
 const StudentEngagementAnalytics = lazy(() => import('@/components/dashboard/instructor/StudentEngagementAnalytics').then(m => ({ default: m.StudentEngagementAnalytics })));
 const InstructorCommunitiesManagement = lazy(() => import('@/components/dashboard/instructor/InstructorCommunitiesManagement').then(m => ({ default: m.InstructorCommunitiesManagement })));
+const MyTeacherCard = lazy(() => import('@/components/dashboard/instructor/MyTeacherCard').then(m => ({ default: m.MyTeacherCard })));
 const TeacherFinancialStatusCard = lazy(() => import('@/components/dashboard/instructor/TeacherFinancialStatusCard').then(m => ({ default: m.TeacherFinancialStatusCard || m.default })));
 
-type TabType = 'overview' | 'courses' | 'communities' | 'assignments' | 'question-bank' | 'assigned-requests' | 'students' | 'student-engagement' | 'earnings' | 'withdrawals' | 'payouts' | 'messages' | 'analytics' | 'ai-assistant';
+type TabType = 'overview' | 'courses' | 'communities' | 'assignments' | 'question-bank' | 'assigned-requests' | 'students' | 'student-engagement' | 'earnings' | 'withdrawals' | 'payouts' | 'messages' | 'analytics' | 'ai-assistant' | 'my-card';
 
 // Loading skeleton for dashboard content
 const DashboardSkeleton = () => (
@@ -219,6 +220,8 @@ const InstructorDashboard = () => {
         return <InstructorAnalytics />;
       case 'ai-assistant':
         return <InstructorAIChat />;
+      case 'my-card':
+        return <MyTeacherCard />;
       default:
         return null;
     }

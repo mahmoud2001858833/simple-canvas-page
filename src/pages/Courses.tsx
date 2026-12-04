@@ -301,7 +301,7 @@ const Courses = () => {
       <meta property="og:url" content="https://josoorcom.com/courses" />
     </Helmet>
     <OnboardingTooltip />
-    <div className={`min-h-screen bg-background ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
+    <div className={`dark theme-josoor min-h-screen bg-background text-foreground ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
       {/* Back to Home Button */}
       <div className="container mx-auto px-4 pt-4">
         <Button
@@ -315,7 +315,7 @@ const Courses = () => {
       </div>
 
       {/* Header */}
-      <div className="bg-gradient-to-r from-primary to-primary/80 text-primary-foreground py-16">
+      <div className="josoor-hero text-white py-16">
         <div className="container mx-auto px-4">
           <h1 className="text-4xl font-bold mb-4 text-center">
             {isRTL ? "استكشف الدورات" : "Explore Courses"}

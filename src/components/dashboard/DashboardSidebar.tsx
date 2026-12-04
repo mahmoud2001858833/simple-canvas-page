@@ -54,7 +54,7 @@ import {
   Search,
   Star,
 } from 'lucide-react';
-import { Inbox } from 'lucide-react';
+import { Inbox, IdCard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -146,6 +146,7 @@ export const DashboardSidebar = ({ activeTab, onTabChange, isOpen, onToggle, use
     { id: 'messages', label: { ar: 'الرسائل', en: 'Messages' }, icon: MessageSquare, onboardingId: null, showBadge: false, isAction: false },
     { id: 'analytics', label: { ar: 'التحليلات', en: 'Analytics' }, icon: TrendingUp, onboardingId: null, showBadge: false, isAction: false },
     { id: 'ai-assistant', label: { ar: 'مساعدك الذكي', en: 'AI Assistant' }, icon: Sparkles, onboardingId: null, showBadge: false, isAction: false },
+    { id: 'my-card', label: { ar: 'بطاقتي التعريفية', en: 'My Teacher Card' }, icon: IdCard, onboardingId: null, showBadge: false, isAction: false },
   ];
 
   const adminTabs = [

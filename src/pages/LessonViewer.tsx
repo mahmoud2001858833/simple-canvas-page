@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { InstallmentCountdown, useMonthlyPlan } from '@/components/installments/InstallmentCountdown';
+import { planIsOngoing } from '@/lib/installmentTimer';
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -169,6 +171,7 @@ const LessonViewer = () => {
 
   // Resolved course UUID for database foreign key queries
   const resolvedCourseId = course?.id || (isUUID ? courseId : undefined);
+  const { data: monthlyPlan } = useMonthlyPlan(resolvedCourseId, user?.id);
 
   // Fetch instructor name (for the intro board)
   const { data: instructorProfile } = useQuery({
@@ -771,6 +774,21 @@ const LessonViewer = () => {
               </Button>
             </div>
           </Card>
+        </div>
+      );
+    }
+
+    if (enrollmentExpired && planIsOngoing(monthlyPlan)) {
+      return (
+        <div className="min-h-screen bg-background flex items-center justify-center p-4" dir={isRTL ? 'rtl' : 'ltr'}>
+          <div className="w-full max-w-md text-center">
+            <Lock className="h-14 w-14 text-muted-foreground mx-auto mb-4" />
+            <h1 className="text-2xl font-bold mb-4">{isRTL ? "الدورة متوقفة مؤقتاً" : "Course paused"}</h1>
+            <InstallmentCountdown plan={monthlyPlan} isRTL={isRTL} className="text-start" />
+            <Button asChild variant="ghost" size="sm" className="mt-4">
+              <Link to={`/courses/${courseNavigationPath}`}>{isRTL ? "العودة لتفاصيل الدورة" : "Back to Course"}</Link>
+            </Button>
+          </div>
         </div>
       );
     }
