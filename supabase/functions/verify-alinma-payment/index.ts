@@ -150,6 +150,20 @@ function readEncryptedReturn(
   };
 }
 
+// Bank inquiries are rate-limited per payment so no page (or loop) can flood the bank.
+// deno-lint-ignore no-explicit-any
+async function checkedWithin(admin: any, paymentId: string, seconds: number, source?: string): Promise<boolean> {
+  let q = admin
+    .from("security_audit_logs")
+    .select("id")
+    .eq("record_id", paymentId)
+    .eq("action_type", "alinma_bank_check")
+    .gte("created_at", new Date(Date.now() - seconds * 1000).toISOString());
+  if (source) q = q.eq("details->>source", source);
+  const { data } = await q.limit(1);
+  return Array.isArray(data) && data.length > 0;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -194,6 +208,10 @@ serve(async (req) => {
         // Failed ones are only re-checked when they failed for lack of an answer, not a decline.
         const autoFailedRow = p.status === "failed" && /Auto-failed: no confirmation/.test(String(p.notes || ""));
         if (p.status === "failed" && !autoFailedRow) continue;
+        if (await checkedWithin(admin, p.id, 10 * 60)) {
+          results.push({ payment_id: p.id, status: "skipped", description: "Checked with the bank in the last 10 minutes" });
+          continue;
+        }
         const outcome = await inquire(p);
         await admin.from("security_audit_logs").insert({
           action_type: "alinma_bank_check",
@@ -255,8 +273,9 @@ serve(async (req) => {
       if (fromReceipt.status !== "unknown") outcome = fromReceipt;
     }
 
-    // 2. Ask the bank directly.
-    if (outcome.status === "unknown") {
+    // 2. Ask the bank directly (at most once a minute per payment; the return page retries).
+    const inquiryAllowed = !(await checkedWithin(admin, payment.id, 60));
+    if (outcome.status === "unknown" && inquiryAllowed) {
       const fromInquiry = await inquire(payment);
       Object.assign(checkLog, fromInquiry.log);
       if (fromInquiry.status !== "unknown") outcome = fromInquiry;
@@ -274,12 +293,17 @@ serve(async (req) => {
     }
 
 
-    await admin.from("security_audit_logs").insert({
+    // The safety net (expire_stale_online_payments) relies on a return-page entry existing,
+    // so the customer's return is always recorded once even when the inquiry was skipped.
+    const checkSource = isAdmin && payment.user_id !== user.id ? "admin" : "return_page";
+    const mustLog = inquiryAllowed || !!fromReceipt ||
+      (checkSource === "return_page" && !(await checkedWithin(admin, payment.id, 60, "return_page")));
+    if (mustLog) await admin.from("security_audit_logs").insert({
       user_id: payment.user_id,
       action_type: "alinma_bank_check",
       table_name: "payments",
       record_id: payment.id,
-      details: { source: isAdmin && payment.user_id !== user.id ? "admin" : "return_page", outcome: outcome.status, description: outcome.description, ...checkLog },
+      details: { source: checkSource, outcome: outcome.status, description: outcome.description, ...checkLog },
     });
 
     // No conclusive answer from the bank → the payment stays pending.

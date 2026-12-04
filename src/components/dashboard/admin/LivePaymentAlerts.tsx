@@ -171,41 +171,49 @@ export const LivePaymentAlerts = () => {
     };
   }, [pushItem]);
 
-  const reconcile = useCallback(
-    async (silent = false) => {
-      setVerifying(true);
-      try {
-        const { data, error } = await supabase.functions.invoke('verify-alinma-payment', {
-          body: { reconcileAll: true },
-        });
-        if (error) throw error;
-        setLastCheck(new Date());
-        const results = (data as { results?: Array<{ status: string }> } | null)?.results || [];
-        if (!silent) {
-          toast.success(
-            t(
-              `تمت مطابقة ${results.length} عملية معلّقة مع البوابة`,
-              `Reconciled ${results.length} pending transaction(s) with the gateway`,
-            ),
-          );
-        }
-      } catch (e) {
-        if (!silent) {
-          toast.error(t('تعذّرت المطابقة مع بوابة الدفع', 'Could not reconcile with the payment gateway'));
-        }
-        console.error('reconcile error', e);
-      } finally {
-        setVerifying(false);
-      }
-    },
-    [t],
-  );
+  // `t` is a new function on every render; read the language through a ref so `reconcile`
+  // stays the same function and the polling effect below runs once, not on every render
+  // (it used to loop and send hundreds of bank inquiries in a few seconds).
+  const isRTLRef = useRef(isRTL);
+  isRTLRef.current = isRTL;
+  const inFlight = useRef(false);
 
-  // Auto polling as a webhook-independent safety net
+  const reconcile = useCallback(async (silent = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const tr = (ar: string, en: string) => (isRTLRef.current ? ar : en);
+    setVerifying(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('verify-alinma-payment', {
+        body: { reconcileAll: true },
+      });
+      if (error) throw error;
+      setLastCheck(new Date());
+      const results = (data as { results?: Array<{ status: string }> } | null)?.results || [];
+      if (!silent) {
+        toast.success(
+          tr(
+            `تمت مطابقة ${results.length} عملية معلّقة مع البوابة`,
+            `Reconciled ${results.length} pending transaction(s) with the gateway`,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!silent) {
+        toast.error(tr('تعذّرت المطابقة مع بوابة الدفع', 'Could not reconcile with the payment gateway'));
+      }
+      console.error('reconcile error', e);
+    } finally {
+      inFlight.current = false;
+      setVerifying(false);
+    }
+  }, []);
+
+  // Auto polling as a webhook-independent safety net: once on open, then every 5 minutes.
   useEffect(() => {
     if (!autoVerify) return;
     reconcile(true);
-    const id = window.setInterval(() => reconcile(true), 60_000);
+    const id = window.setInterval(() => reconcile(true), 5 * 60_000);
     return () => window.clearInterval(id);
   }, [autoVerify, reconcile]);
 
