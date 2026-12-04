@@ -2,6 +2,9 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 
 let ffmpegInstance: FFmpeg | null = null;
+// The progress / log listeners of the operation currently running (the instance is shared).
+let progressListener: ((pct: number) => void) | null = null;
+let logListener: ((line: string) => void) | null = null;
 
 export type ProgressCallback = (progress: number, message: string) => void;
 
@@ -11,16 +14,16 @@ export type ProgressCallback = (progress: number, message: string) => void;
  */
 export async function getFFmpeg(onProgress?: ProgressCallback): Promise<FFmpeg> {
   if (ffmpegInstance && ffmpegInstance.loaded) return ffmpegInstance;
+  onProgress?.(0, 'Loading FFmpeg...');
 
   const ffmpeg = new FFmpeg();
 
   ffmpeg.on('log', ({ message }) => {
-    console.log('[FFmpeg]', message);
+    logListener?.(message);
   });
 
-  ffmpeg.on('progress', ({ progress, time }) => {
-    const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
-    onProgress?.(pct, `Processing... ${pct}%`);
+  ffmpeg.on('progress', ({ progress }) => {
+    progressListener?.(Math.round(Math.max(0, Math.min(1, progress)) * 100));
   });
 
   // Use ESM builds for Vite - use single-threaded core for broader compatibility
@@ -48,9 +51,18 @@ export interface TextOverlayOptions {
   fontSize: number;
 }
 
+export interface KeepRange {
+  start: number; // seconds
+  end: number;   // seconds
+}
+
 export interface ProcessVideoOptions {
   inputFile: File;
   trim?: TrimOptions;
+  /** Parts of the source to keep, in order (the cut list). Overrides `trim`. */
+  keep?: KeepRange[];
+  /** Re-encode cut points for frame accuracy (slower). Default: fast cuts at keyframes. */
+  accurate?: boolean;
   textOverlays?: TextOverlayOptions[];
   mergeFile?: File;
   mergePosition?: 'before' | 'after';
@@ -65,21 +77,16 @@ function hexToFFmpegColor(hex: string): string {
 }
 
 /**
- * Format seconds to HH:MM:SS.mmm for FFmpeg
- */
-function formatTimestamp(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`;
-}
-
-/**
  * Process video with FFmpeg WASM: trim, add text, and/or merge.
  * Returns a Blob of the processed video.
  */
 export async function processVideo(options: ProcessVideoOptions): Promise<Blob> {
-  const { inputFile, trim, textOverlays, mergeFile, mergePosition = 'after', onProgress } = options;
+  const { inputFile, trim, textOverlays, mergeFile, mergePosition = 'after', onProgress, accurate = false } = options;
+  const keep: KeepRange[] | undefined = options.keep?.length
+    ? options.keep
+    : trim && (trim.startTime > 0 || trim.endTime < Infinity)
+      ? [{ start: trim.startTime, end: trim.endTime }]
+      : undefined;
 
   onProgress?.(0, 'Loading FFmpeg...');
   const ffmpeg = await getFFmpeg(onProgress);
@@ -93,24 +100,32 @@ export async function processVideo(options: ProcessVideoOptions): Promise<Blob> 
   onProgress?.(5, 'Loading video file...');
   await ffmpeg.writeFile(inputName, await fetchFile(inputFile));
 
-  // Step 1: Trim
-  if (trim && (trim.startTime > 0 || trim.endTime < Infinity)) {
-    const trimOutput = 'trimmed.mp4';
-    onProgress?.(10, 'Trimming video...');
-
-    const args = ['-i', currentInput];
-    if (trim.startTime > 0) {
-      args.push('-ss', formatTimestamp(trim.startTime));
+  // Step 1: Cut — extract every kept range and join them
+  if (keep && keep.length) {
+    const parts: string[] = [];
+    for (let i = 0; i < keep.length; i++) {
+      const { start, end } = keep[i];
+      const len = Math.max(0.05, end - start);
+      const part = `part${i}.ts`;
+      const base = 10 + Math.round((i / keep.length) * (accurate ? 55 : 25));
+      const span = Math.max(1, Math.round((accurate ? 55 : 25) / keep.length));
+      onProgress?.(base, `Cutting part ${i + 1} of ${keep.length}...`);
+      progressListener = (pct) => onProgress?.(base + Math.round((pct / 100) * span), `Cutting part ${i + 1} of ${keep.length}...`);
+      const codec = accurate
+        ? ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k']
+        : ['-c', 'copy', '-avoid_negative_ts', 'make_zero', '-bsf:v', 'h264_mp4toannexb'];
+      await ffmpeg.exec(['-ss', start.toFixed(3), '-i', currentInput, '-t', len.toFixed(3), ...codec, '-f', 'mpegts', part]);
+      parts.push(part);
     }
-    if (trim.endTime < Infinity) {
-      args.push('-to', formatTimestamp(trim.endTime - trim.startTime));
+    progressListener = null;
+    const cutOutput = 'cut.mp4';
+    onProgress?.(accurate ? 66 : 36, 'Joining parts...');
+    await ffmpeg.exec(['-i', `concat:${parts.join('|')}`, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', cutOutput]);
+    for (const part of parts) {
+      try { await ffmpeg.deleteFile(part); } catch { /* ignore */ }
     }
-    args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', trimOutput);
-
-    await ffmpeg.exec(args);
-    // Clean previous input if it was an intermediate
     if (currentInput !== inputName) await ffmpeg.deleteFile(currentInput);
-    currentInput = trimOutput;
+    currentInput = cutOutput;
     stepCount++;
   }
 
@@ -197,4 +212,36 @@ export async function processVideo(options: ProcessVideoOptions): Promise<Blob> 
   const buffer = new ArrayBuffer(uint8.byteLength);
   new Uint8Array(buffer).set(uint8);
   return new Blob([buffer], { type: 'video/mp4' });
+}
+
+export interface SilenceOptions {
+  /** Anything quieter than this counts as silence (dB). */
+  noiseDb?: number;
+  /** Minimum silence length (seconds). */
+  minSilence?: number;
+  onProgress?: ProgressCallback;
+}
+
+/**
+ * Runs ffmpeg's silencedetect on the audio track and returns its log lines
+ * (parse them with parseSilenceLog from videoSegments).
+ */
+export async function detectSilenceLog(inputFile: File, options: SilenceOptions = {}): Promise<string[]> {
+  const { noiseDb = -35, minSilence = 1.2, onProgress } = options;
+  const ffmpeg = await getFFmpeg(onProgress);
+  const name = 'silence_input.mp4';
+  onProgress?.(10, 'Reading audio...');
+  await ffmpeg.writeFile(name, await fetchFile(inputFile));
+  const lines: string[] = [];
+  logListener = (line) => { if (line.includes('silence_')) lines.push(line); };
+  progressListener = (pct) => onProgress?.(15 + Math.round(pct * 0.8), 'Listening for silence...');
+  try {
+    await ffmpeg.exec(['-i', name, '-vn', '-af', `silencedetect=noise=${noiseDb}dB:d=${minSilence}`, '-f', 'null', '-']);
+  } finally {
+    logListener = null;
+    progressListener = null;
+    try { await ffmpeg.deleteFile(name); } catch { /* ignore */ }
+  }
+  onProgress?.(100, 'Done');
+  return lines;
 }

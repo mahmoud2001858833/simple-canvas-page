@@ -27,7 +27,7 @@ export interface TeacherFullRecord {
   bank?: TeacherBankDetails | null;
 }
 
-const DEGREES: Record<string, string> = {
+export const DEGREES: Record<string, string> = {
   bachelor: 'بكالوريوس',
   masters_student: 'طالب ماجستير',
   masters: 'ماجستير',

@@ -9,6 +9,7 @@ import IntroVideoSection from '@/components/landing/IntroVideoSection';
 import FeaturesSection from '@/components/landing/FeaturesSection';
 import UniversitiesSection from '@/components/landing/UniversitiesSection';
 import CoursesSection from '@/components/landing/CoursesSection';
+import TeachersSection from '@/components/landing/TeachersSection';
 import { BundlesSection } from '@/components/landing/BundlesSection';
 import FAQSection from '@/components/landing/FAQSection';
 import CTASection from '@/components/landing/CTASection';
@@ -74,6 +75,7 @@ const Index = () => {
         <section id="courses">
           <CoursesSection />
         </section>
+        <TeachersSection />
         <BundlesSection />
         <section id="features">
           <FeaturesSection />

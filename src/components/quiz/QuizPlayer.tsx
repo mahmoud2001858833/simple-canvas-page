@@ -191,10 +191,10 @@ export const QuizPlayer = ({ quizId, onBack }: QuizPlayerProps) => {
                     <div className="flex items-start gap-2">
                       {isCorrect ? <CheckCircle className="w-4 h-4 text-green-600 mt-0.5" /> : <XCircle className="w-4 h-4 text-red-500 mt-0.5" />}
                       <div>
-                        <p className="text-sm font-medium">{qi + 1}. {isRTL ? q.question_ar : q.question}</p>
+                        <p className="text-sm font-medium">{qi + 1}. {isRTL ? (q.question_ar || q.question) : (q.question || q.question_ar)}</p>
                         {!isCorrect && correctOption && (
                           <p className="text-xs text-green-600 mt-1">
-                            {t.correct}: {isRTL ? correctOption.option_text_ar : correctOption.option_text}
+                            {t.correct}: {isRTL ? (correctOption.option_text_ar || correctOption.option_text) : (correctOption.option_text || correctOption.option_text_ar)}
                           </p>
                         )}
                       </div>

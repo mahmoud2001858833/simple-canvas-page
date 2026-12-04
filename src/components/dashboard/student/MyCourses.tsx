@@ -1,6 +1,7 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useQuery } from '@tanstack/react-query';
+import { InstallmentCountdown, type MonthlyPlanRow } from '@/components/installments/InstallmentCountdown';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -77,6 +78,16 @@ export const MyCourses = ({ limit, showViewAll, onViewAll }: MyCoursesProps) => 
     );
     queryClient.invalidateQueries({ queryKey: ['my-enrollments'] });
   };
+
+  // Monthly installment plans, to show each course's countdown
+  const { data: plansByCourse = {} } = useQuery({
+    queryKey: ['my-monthly-plans', user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from('monthly_installments').select('*').eq('user_id', user!.id);
+      return Object.fromEntries(((data || []) as MonthlyPlanRow[]).map((p) => [p.course_id, p])) as Record<string, MonthlyPlanRow>;
+    },
+  });
 
   const { data: enrollments, isLoading } = useQuery({
     queryKey: ['my-enrollments', user?.id, limit],
@@ -182,6 +193,7 @@ export const MyCourses = ({ limit, showViewAll, onViewAll }: MyCoursesProps) => 
                   <Progress value={enrollment.progress || 0} className="flex-1 h-2" />
                   <span className="text-sm font-medium">{enrollment.progress || 0}%</span>
                 </div>
+                <InstallmentCountdown plan={plansByCourse[enrollment.course_id]} isRTL={language === 'ar'} compact className="mt-3" />
               </div>
 
               {/* Action */}
