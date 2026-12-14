@@ -40,7 +40,7 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Search, Plus, Edit, Trash2, Star, Video, Loader2, Users, Upload, Sparkles, ImageIcon, X, QrCode, Megaphone } from 'lucide-react';
+import { Search, Plus, Edit, Trash2, Star, Video, Loader2, Users, Upload, Sparkles, ImageIcon, X, QrCode, Megaphone, ClipboardList } from 'lucide-react';
 import { toast } from 'sonner';
 import { CoursesTableSkeleton } from '@/components/ui/skeletons';
 import { AdminChaptersManagement } from './AdminChaptersManagement';
@@ -50,7 +50,7 @@ import { CourseAdTemplate } from '@/components/dashboard/CourseAdTemplate';
 import { translateTextWithAI } from '@/lib/aiTranslation';
 
 export const CoursesManagement = () => {
-  const [selectedCourse, setSelectedCourse] = useState<{ id: string; title: string } | null>(null);
+  const [selectedCourse, setSelectedCourse] = useState<{ id: string; title: string; isQuestionsCourse?: boolean } | null>(null);
   const [enrollmentsDialogCourse, setEnrollmentsDialogCourse] = useState<{ id: string; title: string } | null>(null);
   const { language } = useLanguage();
   const queryClient = useQueryClient();
@@ -192,22 +192,30 @@ export const CoursesManagement = () => {
 
   const createCourseMutation = useMutation({
     mutationFn: async (data: any) => {
-      const { error } = await supabase.from('courses').insert([{
+      const { data: createdCourse, error } = await supabase.from('courses').insert([{
         ...data,
         price: parseFloat(data.price) || 0,
         duration_hours: parseInt(data.duration_hours) || 0,
-        instructor_id: data.instructor_id || null,
+        instructor_id: data.instructor_id && data.instructor_id !== 'none' ? data.instructor_id : null,
         instructor_commission: parseFloat(data.instructor_commission) || 30,
         major_id: data.major_id || null,
         study_year: data.study_year || null,
-      }]);
+      }]).select().single();
       if (error) throw error;
+      return createdCourse;
     },
-    onSuccess: () => {
+    onSuccess: (createdCourse: any) => {
       queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
       toast.success(language === 'ar' ? 'تم إنشاء الدورة بنجاح' : 'Course created successfully');
       setIsDialogOpen(false);
       resetForm();
+      if (createdCourse?.category === 'questions') {
+        setSelectedCourse({
+          id: createdCourse.id,
+          title: language === 'ar' ? (createdCourse.title_ar || createdCourse.title) : (createdCourse.title || createdCourse.title_ar),
+          isQuestionsCourse: true,
+        });
+      }
     },
     onError: () => {
       toast.error(language === 'ar' ? 'حدث خطأ' : 'An error occurred');
@@ -415,12 +423,13 @@ export const CoursesManagement = () => {
     }
   };
 
-  // If a course is selected, show chapters management (then lessons inside each chapter)
+  // If a course is selected, show chapters/sections management (then lessons or electronic exams)
   if (selectedCourse) {
     return (
       <AdminChaptersManagement
         courseId={selectedCourse.id}
         courseTitle={selectedCourse.title}
+        isQuestionsCourse={selectedCourse.isQuestionsCourse}
         onBack={() => setSelectedCourse(null)}
       />
     );
@@ -434,25 +443,64 @@ export const CoursesManagement = () => {
             {language === 'ar' ? 'إدارة الدورات' : 'Courses Management'}
           </h1>
           <p className="text-muted-foreground">
-            {language === 'ar' ? 'إنشاء وإدارة الدورات' : 'Create and manage courses'}
+            {language === 'ar' ? 'إنشاء وإدارة الدورات (المسجلة، المباشرة، ودورات الأسئلة)' : 'Create and manage courses'}
           </p>
         </div>
-        <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetForm(); }}>
-          <DialogTrigger asChild>
-            <Button className="btn-gold">
-              <Plus className="w-4 h-4 me-2" />
-              {language === 'ar' ? 'دورة جديد' : 'New Course'}
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>
-                {editingCourse 
-                  ? (language === 'ar' ? 'تعديل الدورة' : 'Edit Course')
-                  : (language === 'ar' ? 'دورة جديد' : 'New Course')}
-              </DialogTitle>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 gap-2 font-semibold"
+            onClick={() => {
+              resetForm();
+              setFormData((prev) => ({ ...prev, category: 'questions' }));
+              setIsDialogOpen(true);
+            }}
+          >
+            <ClipboardList className="w-4 h-4" />
+            {language === 'ar' ? 'إضافة دورة أسئلة' : 'New Questions Course'}
+          </Button>
+          <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetForm(); }}>
+            <DialogTrigger asChild>
+              <Button className="btn-gold">
+                <Plus className="w-4 h-4 me-2" />
+                {language === 'ar' ? 'دورة جديدة' : 'New Course'}
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>
+                  {editingCourse
+                    ? (language === 'ar' ? 'تعديل الدورة' : 'Edit Course')
+                    : formData.category === 'questions'
+                      ? (language === 'ar' ? 'إنشاء دورة أسئلة (امتحانات إلكترونية)' : 'New Questions Course')
+                      : (language === 'ar' ? 'دورة جديدة' : 'New Course')}
+                </DialogTitle>
+              </DialogHeader>
+              <div className="grid gap-4 py-4">
+                {/* Course Type Selector */}
+                <div className="space-y-2">
+                  <Label>{language === 'ar' ? 'نوع الدورة' : 'Course Type'}</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant={formData.category !== 'questions' ? 'default' : 'outline'}
+                      className="justify-start gap-2"
+                      onClick={() => setFormData({ ...formData, category: 'academic' })}
+                    >
+                      <Video className="w-4 h-4" />
+                      {language === 'ar' ? 'دورة دراسية (مسجلة / بث)' : 'Academic (Recorded / Live)'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={formData.category === 'questions' ? 'default' : 'outline'}
+                      className={`justify-start gap-2 ${formData.category === 'questions' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-emerald-500/40'}`}
+                      onClick={() => setFormData({ ...formData, category: 'questions' })}
+                    >
+                      <ClipboardList className="w-4 h-4" />
+                      {language === 'ar' ? 'دورة أسئلة (امتحانات إلكترونية)' : 'Questions Course (Exams)'}
+                    </Button>
+                  </div>
+                </div>
               <div className="grid md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>{language === 'ar' ? 'العنوان (إنجليزي)' : 'Title (English)'}</Label>
@@ -786,6 +834,7 @@ export const CoursesManagement = () => {
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {/* Search */}
@@ -828,6 +877,11 @@ export const CoursesManagement = () => {
                         </div>
                         <div className="text-sm text-muted-foreground">
                           {course.duration_hours} {language === 'ar' ? 'ساعة' : 'hours'}
+                          {course.category === 'questions' && (
+                            <Badge className="ms-2 bg-emerald-600 text-white text-[10px] py-0 px-1.5">
+                              {language === 'ar' ? 'دورة أسئلة' : 'Questions'}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -903,11 +957,12 @@ export const CoursesManagement = () => {
                         size="icon" 
                         onClick={() => setSelectedCourse({ 
                           id: course.id, 
-                          title: language === 'ar' ? course.title_ar : course.title 
+                          title: language === 'ar' ? course.title_ar : course.title,
+                          isQuestionsCourse: course.category === 'questions',
                         })}
-                        title={language === 'ar' ? 'إدارة الدروس' : 'Manage Lessons'}
+                        title={course.category === 'questions' ? (language === 'ar' ? 'إدارة الأقسام والامتحانات' : 'Manage Sections & Exams') : (language === 'ar' ? 'إدارة الدروس' : 'Manage Lessons')}
                       >
-                        <Video className="w-4 h-4" />
+                        {course.category === 'questions' ? <ClipboardList className="w-4 h-4 text-emerald-600" /> : <Video className="w-4 h-4" />}
                       </Button>
                       <Button variant="ghost" size="icon" onClick={() => handleEdit(course)}>
                         <Edit className="w-4 h-4" />

@@ -16,6 +16,7 @@ interface QuizEditorProps {
   chapterId: string;
   courseId: string;
   onSuccess: () => void;
+  initialMode?: 'manual' | 'excel';
 }
 
 interface QuestionDraft {
@@ -24,9 +25,10 @@ interface QuestionDraft {
   options: { text: string; text_ar: string; is_correct: boolean }[];
 }
 
-export const QuizEditor = ({ open, onOpenChange, chapterId, courseId, onSuccess }: QuizEditorProps) => {
+export const QuizEditor = ({ open, onOpenChange, chapterId, courseId, onSuccess, initialMode = 'manual' }: QuizEditorProps) => {
   const { language } = useLanguage();
   const isRTL = language === 'ar';
+  const [entryMode, setEntryMode] = useState<'manual' | 'excel'>(initialMode);
   const [title, setTitle] = useState('');
   const [titleAr, setTitleAr] = useState('');
   const [saving, setSaving] = useState(false);
@@ -167,8 +169,8 @@ export const QuizEditor = ({ open, onOpenChange, chapterId, courseId, onSuccess 
       const { data: quiz, error: quizErr } = await supabase.from('quizzes' as any).insert({
         chapter_id: chapterId,
         course_id: courseId,
-        title: title || 'Quiz',
-        title_ar: titleAr || 'كويز',
+        title: title.trim() || titleAr.trim() || 'Exam',
+        title_ar: titleAr.trim() || title.trim() || 'امتحان إلكتروني',
         quiz_type: 'interactive',
         sort_order: 0,
       }).select().single();
@@ -229,8 +231,32 @@ export const QuizEditor = ({ open, onOpenChange, chapterId, courseId, onSuccess 
           <DialogTitle>{t.title}</DialogTitle>
         </DialogHeader>
         <div className="space-y-6">
+          {/* Clear Entry Method Toggle: Manual vs Excel */}
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-muted">
+            <Button
+              type="button"
+              variant={entryMode === 'manual' ? 'default' : 'ghost'}
+              size="sm"
+              className="gap-2 font-bold"
+              onClick={() => setEntryMode('manual')}
+            >
+              <Plus className="w-4 h-4" />
+              {isRTL ? 'إضافة يدوية' : 'Manual Entry'}
+            </Button>
+            <Button
+              type="button"
+              variant={entryMode === 'excel' ? 'default' : 'ghost'}
+              size="sm"
+              className="gap-2 font-bold"
+              onClick={() => setEntryMode('excel')}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {isRTL ? 'استيراد من ملف Excel' : 'Import from Excel'}
+            </Button>
+          </div>
+
           {/* Import from Excel */}
-          <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-4">
+          <div className={`rounded-lg border border-dashed p-4 transition-all ${entryMode === 'excel' ? 'border-primary bg-primary/10 ring-2 ring-primary/20' : 'border-primary/40 bg-primary/5'}`}>
             <div className="flex flex-wrap items-center gap-3">
               <FileSpreadsheet className="h-8 w-8 shrink-0 text-primary" />
               <div className="min-w-0 flex-1">

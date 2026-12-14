@@ -19,6 +19,8 @@ import {
 import { format, subMonths, startOfMonth, endOfMonth, startOfWeek } from 'date-fns';
 import { toast } from 'sonner';
 import { ar } from 'date-fns/locale';
+import { usePlatformTaxes, calculateTaxBreakdown } from '@/lib/taxService';
+import { TaxManagement } from '@/components/dashboard/admin/TaxManagement';
 
 const COLORS = ['#D4AF37', '#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#EF4444'];
 
@@ -26,6 +28,7 @@ export const FinancialDashboard = () => {
   const { dir } = useLanguage();
   const isRTL = dir === 'rtl';
   const [timeFilter, setTimeFilter] = useState('all');
+  const { taxes, activeTaxes, totalActiveTaxRate } = usePlatformTaxes();
 
   // Fetch all financial data
   const { data: financialData, isLoading } = useQuery({
@@ -302,6 +305,10 @@ export const FinancialDashboard = () => {
   }
 
   const stats = financialData?.stats;
+  const totalRevTax = calculateTaxBreakdown(stats?.totalRevenue || 0, taxes);
+  const instTotalTax = calculateTaxBreakdown(stats?.instructorTotalEarnings || 0, taxes);
+  const instPendingTax = calculateTaxBreakdown(stats?.instructorPendingEarnings || 0, taxes);
+  const platProfitTax = calculateTaxBreakdown(stats?.platformProfit || 0, taxes);
 
   return (
     <div className="space-y-6">
@@ -344,10 +351,41 @@ export const FinancialDashboard = () => {
       </div>
 
       {/* Main Stats - 8 Cards */}
+      {totalActiveTaxRate > 0 && (
+        <Card className="border-amber-500/40 bg-amber-500/5">
+          <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Receipt className="w-4 h-4 text-amber-600" />
+              <span className="font-bold">
+                {isRTL ? `الضرائب المفعّلة (${totalActiveTaxRate}%):` : `Active Taxes (${totalActiveTaxRate}%):`}
+              </span>
+              {activeTaxes.map((t) => (
+                <Badge key={t.id} variant="outline" className="bg-background border-amber-300 text-amber-800 dark:text-amber-300">
+                  {t.name} ({t.rate}%)
+                </Badge>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-4 font-bold">
+              <span className="text-rose-600">
+                {isRTL ? 'الضريبة المخصومة:' : 'Tax Deducted:'} -{formatCurrency(totalRevTax.totalTaxAmount)}
+              </span>
+              <span className="text-emerald-600">
+                {isRTL ? 'الإيراد بعد الضريبة:' : 'Net Revenue:'} {formatCurrency(totalRevTax.netAfterTax)}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title={isRTL ? 'إجمالي الإيرادات' : 'Total Revenue'}
+          title={isRTL ? 'إجمالي الإيرادات (قبل الضريبة)' : 'Total Revenue (Gross)'}
           value={formatCurrency(stats?.totalRevenue || 0)}
+          subValue={
+            totalActiveTaxRate > 0
+              ? `${isRTL ? 'بعد الضريبة:' : 'After tax:'} ${formatCurrency(totalRevTax.netAfterTax)}`
+              : undefined
+          }
           icon={DollarSign}
         />
         <StatCard
@@ -366,8 +404,13 @@ export const FinancialDashboard = () => {
           icon={Clock}
         />
         <StatCard
-          title={isRTL ? 'أرباح المعلمين الإجمالية' : 'Total Instructor Earnings'}
+          title={isRTL ? 'أرباح المعلمين (قبل الضريبة)' : 'Total Instructor Earnings'}
           value={formatCurrency(stats?.instructorTotalEarnings || 0)}
+          subValue={
+            totalActiveTaxRate > 0
+              ? `${isRTL ? 'بعد الضريبة:' : 'After tax:'} ${formatCurrency(instTotalTax.netAfterTax)}`
+              : undefined
+          }
           icon={Users}
         />
         <StatCard
@@ -379,12 +422,22 @@ export const FinancialDashboard = () => {
         <StatCard
           title={isRTL ? 'أرباح معلقة للمعلمين' : 'Pending for Instructors'}
           value={formatCurrency(stats?.instructorPendingEarnings || 0)}
+          subValue={
+            totalActiveTaxRate > 0
+              ? `${isRTL ? 'بعد الضريبة:' : 'After tax:'} ${formatCurrency(instPendingTax.netAfterTax)}`
+              : undefined
+          }
           icon={Clock}
           className="border-amber-200 dark:border-amber-800"
         />
         <StatCard
-          title={isRTL ? 'صافي ربح المنصة' : 'Platform Net Profit'}
+          title={isRTL ? 'صافي ربح المنصة (قبل الضريبة)' : 'Platform Net Profit'}
           value={formatCurrency(stats?.platformProfit || 0)}
+          subValue={
+            totalActiveTaxRate > 0
+              ? `${isRTL ? 'بعد الضريبة:' : 'After tax:'} ${formatCurrency(platProfitTax.netAfterTax)}`
+              : undefined
+          }
           icon={Wallet}
           className="border-primary/30 bg-primary/5"
         />
@@ -519,12 +572,25 @@ export const FinancialDashboard = () => {
 
       {/* Tables Section */}
       <Tabs defaultValue="courses" className="space-y-4">
-        <TabsList>
+        <TabsList className="flex flex-wrap h-auto gap-1">
           <TabsTrigger value="courses">{isRTL ? 'إيرادات الدورات' : 'Course Revenue'}</TabsTrigger>
           <TabsTrigger value="instructors">{isRTL ? 'أرباح المعلمين' : 'Instructor Earnings'}</TabsTrigger>
+          <TabsTrigger value="taxes" className="gap-1.5 text-amber-700 dark:text-amber-400 font-bold">
+            <Percent className="w-3.5 h-3.5" />
+            {isRTL ? `الضريبة (${totalActiveTaxRate}%)` : `Taxes (${totalActiveTaxRate}%)`}
+          </TabsTrigger>
           <TabsTrigger value="transactions">{isRTL ? 'المعاملات الأخيرة' : 'Recent Transactions'}</TabsTrigger>
           <TabsTrigger value="failed">{isRTL ? 'المعاملات الفاشلة' : 'Failed Payments'}</TabsTrigger>
         </TabsList>
+
+        {/* Taxes Tab inside Earnings Dashboard */}
+        <TabsContent value="taxes">
+          <Card>
+            <CardContent className="p-6">
+              <TaxManagement compact />
+            </CardContent>
+          </Card>
+        </TabsContent>
 
         {/* Course Revenue Table */}
         <TabsContent value="courses">

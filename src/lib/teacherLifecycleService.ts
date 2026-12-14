@@ -328,7 +328,29 @@ export interface TeacherCloudStore {
   payout?: TeacherPayoutSettings;
   contract?: TeacherContract;
   certificates?: TeacherCertificate[];
+  negotiations?: PayoutNegotiationMessage[];
   updated_at?: string;
+}
+
+function dedupeNegotiationMessages(...lists: (PayoutNegotiationMessage[] | undefined | null)[]): PayoutNegotiationMessage[] {
+  const map = new Map<string, PayoutNegotiationMessage>();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const msg of list) {
+      if (!msg || !msg.message) continue;
+      const tsBucket = msg.created_at ? Math.floor(new Date(msg.created_at).getTime() / 5000) : 0;
+      const contentKey = `${msg.sender_type}|${msg.proposed_percentage ?? ''}|${msg.proposed_fixed ?? ''}|${msg.message.trim()}|${tsBucket}`;
+      const existingById = msg.id ? Array.from(map.values()).find((m) => m.id && m.id === msg.id) : undefined;
+      if (!existingById && !map.has(contentKey)) {
+        map.set(contentKey, msg);
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return ta - tb;
+  });
 }
 
 const STATUS_ORDER: OnboardingStatus[] = ['registered', 'bank_submitted', 'policy_signed', 'payout_selected', 'active'];
@@ -403,6 +425,9 @@ export async function syncTeacherDataToCloud(
     payout: partial.payout ? { ...currentStore.payout, ...partial.payout } : currentStore.payout,
     contract: partial.contract ? { ...currentStore.contract, ...partial.contract } : currentStore.contract,
     signup: partial.signup ? { ...currentStore.signup, ...partial.signup } : currentStore.signup,
+    negotiations: partial.negotiations
+      ? dedupeNegotiationMessages(currentStore.negotiations, partial.negotiations)
+      : currentStore.negotiations,
     onboarding_status: laterStatus(currentStore.onboarding_status, partial.onboarding_status),
     updated_at: new Date().toISOString(),
   };
@@ -465,7 +490,7 @@ export async function getTeacherDataFromCloud(teacherId: string): Promise<Teache
       .maybeSingle();
 
     const parsed = parseTeacherStore(prof?.teaching_experience_details);
-    if (parsed.bank || parsed.payout || parsed.contract || parsed.signup || parsed.certificates) {
+    if (parsed.bank || parsed.payout || parsed.contract || parsed.signup || parsed.certificates || parsed.negotiations) {
       return parsed;
     }
   } catch {}
@@ -917,39 +942,98 @@ export async function requestPayoutModel(params: {
   percentageRate?: number;
   notes?: string;
 }): Promise<TeacherPayoutSettings> {
-  const payload: TeacherPayoutSettings = {
-    id: 'payout-' + params.teacherId,
+  const now = new Date().toISOString();
+  const dbRow = {
     teacher_id: params.teacherId,
     requested_type: params.requestedType,
-    fixed_amount: params.fixedAmount || null,
-    percentage_rate: params.percentageRate || null,
-    status: 'pending_review',
+    fixed_amount: params.fixedAmount ?? null,
+    percentage_rate: params.percentageRate ?? null,
+    status: 'pending_review' as NegotiationStatus,
     notes: params.notes || '',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   };
+
+  let savedId: string | undefined;
 
   try {
     const { data, error } = await (supabase as any)
       .from('teacher_payout_settings')
-      .upsert(payload, { onConflict: 'teacher_id' })
+      .upsert(dbRow, { onConflict: 'teacher_id' })
       .select()
       .maybeSingle();
 
-    if (!error && data) {
-      payload.id = data.id || payload.id;
+    if (error) {
+      console.warn('teacher_payout_settings upsert warning:', error.message);
+    } else if (data?.id) {
+      savedId = data.id;
     }
-  } catch {
-    // ignore
+  } catch (e) {
+    console.warn('teacher_payout_settings upsert exception:', e);
   }
+
+  const payload: TeacherPayoutSettings = {
+    id: savedId || crypto.randomUUID(),
+    ...dbRow,
+    created_at: now,
+  };
+
+  // Also record the opening offer message in payout_negotiations so the admin sees it in the chat room immediately
+  const summaryParts: string[] = [];
+  if (params.percentageRate) summaryParts.push(`نسبة مقترحة ${params.percentageRate}% (قبل الضريبة)`);
+  if (params.fixedAmount) summaryParts.push(`مبلغ مقطوع ${params.fixedAmount.toLocaleString()} ر.س (قبل الضريبة)`);
+  const openingText =
+    params.notes?.trim() ||
+    `تم تقديم طلب نموذج الأرباح: ${summaryParts.join(' + ') || params.requestedType}`;
+
+  const openingMsg: PayoutNegotiationMessage = {
+    id: crypto.randomUUID(),
+    teacher_id: params.teacherId,
+    sender_type: 'teacher',
+    proposed_fixed: params.fixedAmount ?? null,
+    proposed_percentage: params.percentageRate ?? null,
+    message: openingText,
+    created_at: now,
+  };
+
+  try {
+    const { error: negErr } = await (supabase as any)
+      .from('payout_negotiations')
+      .insert(openingMsg);
+    if (negErr) console.warn('payout_negotiations opening insert warning:', negErr.message);
+  } catch (e) {
+    console.warn('payout_negotiations opening insert exception:', e);
+  }
+
+  const currentMsgs = await getPayoutNegotiations(params.teacherId);
+  const updatedMsgs = dedupeNegotiationMessages(currentMsgs, [openingMsg]);
+  setLocalStore(`neg_${params.teacherId}`, updatedMsgs);
 
   await syncTeacherDataToCloud(params.teacherId, {
     payout: payload,
+    negotiations: updatedMsgs,
     onboarding_status: 'payout_selected',
   });
 
   setLocalStore(`payout_${params.teacherId}`, payload);
   await upsertTeacherLifecycleProfile({ id: params.teacherId, onboarding_status: 'payout_selected' });
+
+  // Notify admins so new teacher offers appear immediately in admin notifications
+  try {
+    const { data: adminRoles } = await supabase.from('user_roles').select('user_id').eq('role', 'admin');
+    if (adminRoles && adminRoles.length > 0) {
+      const notifs = adminRoles.map((a: any) => ({
+        user_id: a.user_id,
+        title: 'عرض أرباح جديد من معلم',
+        title_ar: 'عرض أرباح جديد من معلم',
+        message: `قدّم معلم عرض أرباح جديد (${summaryParts.join(' + ') || params.requestedType}). افتح غرفة المفاوضة للمراجعة.`,
+        message_ar: `قدّم معلم عرض أرباح جديد (${summaryParts.join(' + ') || params.requestedType}). افتح غرفة المفاوضة للمراجعة.`,
+        link: '/admin?tab=payout-negotiations',
+        type: 'info',
+      }));
+      await supabase.from('notifications').insert(notifs);
+    }
+  } catch {}
+
   return payload;
 }
 
@@ -961,72 +1045,106 @@ export async function sendAdminPayoutOffer(params: {
   teacherEmail?: string;
   teacherName?: string;
 }): Promise<boolean> {
+  const now = new Date().toISOString();
   const negotiation: PayoutNegotiationMessage = {
-    id: 'neg-' + Date.now(),
+    id: crypto.randomUUID(),
     teacher_id: params.teacherId,
     sender_type: 'admin',
-    proposed_fixed: params.proposedFixed,
-    proposed_percentage: params.proposedPercentage,
+    proposed_fixed: params.proposedFixed ?? null,
+    proposed_percentage: params.proposedPercentage ?? null,
     message: params.message,
-    created_at: new Date().toISOString(),
+    created_at: now,
   };
 
-  // 1. Try database table
+  const existingPayout = await getTeacherPayoutSettings(params.teacherId);
+  const resolvedType: PayoutType =
+    params.proposedFixed && params.proposedPercentage
+      ? 'hybrid'
+      : params.proposedFixed
+        ? 'fixed_per_course'
+        : params.proposedPercentage
+          ? 'percentage'
+          : existingPayout?.requested_type || 'percentage';
+
+  // 1. Insert into payout_negotiations & upsert teacher_payout_settings with valid UUIDs
   try {
-    await (supabase as any).from('payout_negotiations').insert(negotiation);
-    await (supabase as any)
+    const { error: negErr } = await (supabase as any).from('payout_negotiations').insert(negotiation);
+    if (negErr) console.warn('Admin negotiation insert warning:', negErr.message);
+
+    const { error: psErr } = await (supabase as any)
       .from('teacher_payout_settings')
-      .update({
-        status: 'offer_sent',
-        fixed_amount: params.proposedFixed,
-        percentage_rate: params.proposedPercentage,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('teacher_id', params.teacherId);
-  } catch {}
+      .upsert(
+        {
+          teacher_id: params.teacherId,
+          requested_type: existingPayout?.requested_type || resolvedType,
+          agreed_type: resolvedType,
+          status: 'offer_sent',
+          fixed_amount: params.proposedFixed ?? null,
+          percentage_rate: params.proposedPercentage ?? null,
+          notes: params.message,
+          updated_at: now,
+        },
+        { onConflict: 'teacher_id' }
+      );
+    if (psErr) console.warn('Admin payout settings upsert warning:', psErr.message);
+  } catch (e) {
+    console.warn('Admin payout DB error:', e);
+  }
 
-  // 2. Fetch current messages and append
+  // 2. Merge current messages
   const currentMsgs = await getPayoutNegotiations(params.teacherId);
-  const updatedMsgs = [...currentMsgs.filter(m => m.id !== negotiation.id), negotiation];
+  const updatedMsgs = dedupeNegotiationMessages(currentMsgs, [negotiation]);
 
-  // 3. Sync to platform_settings
+  // 3. Sync to platform_settings (admin has full access)
   try {
     await supabase.from('platform_settings').upsert({
       key: `teacher_negotiations_${params.teacherId}`,
       value: JSON.stringify(updatedMsgs),
-      updated_at: new Date().toISOString(),
+      updated_at: now,
     }, { onConflict: 'key' });
   } catch (e) {
     console.warn('Sync negotiation to platform_settings non-fatal:', e);
   }
 
-  // 4. Update local & cloud store
+  // 4. Update local & cloud store (profiles.teaching_experience_details)
   setLocalStore(`neg_${params.teacherId}`, updatedMsgs);
 
-  const payout = getLocalStore<TeacherPayoutSettings | null>(`payout_${params.teacherId}`, null) || {
-    id: 'payout-' + params.teacherId,
-    teacher_id: params.teacherId,
-    requested_type: params.proposedFixed ? 'fixed_per_course' : 'percentage',
+  const payout: TeacherPayoutSettings = {
+    ...(existingPayout || {
+      id: crypto.randomUUID(),
+      teacher_id: params.teacherId,
+      requested_type: resolvedType,
+      created_at: now,
+    }),
+    agreed_type: resolvedType,
     status: 'offer_sent',
-    created_at: new Date().toISOString(),
+    fixed_amount: params.proposedFixed ?? null,
+    percentage_rate: params.proposedPercentage ?? null,
+    notes: params.message,
+    updated_at: now,
   };
-  payout.status = 'offer_sent';
-  payout.fixed_amount = params.proposedFixed ?? payout.fixed_amount;
-  payout.percentage_rate = params.proposedPercentage ?? payout.percentage_rate;
-  payout.notes = params.message;
-  payout.updated_at = new Date().toISOString();
   setLocalStore(`payout_${params.teacherId}`, payout);
 
-  await syncTeacherDataToCloud(params.teacherId, { payout });
+  await syncTeacherDataToCloud(params.teacherId, {
+    payout,
+    negotiations: updatedMsgs,
+  });
 
   // 5. In-app notification for the teacher
   try {
+    const offerDesc = [
+      params.proposedPercentage ? `${params.proposedPercentage}% نسبة (قبل الضريبة)` : '',
+      params.proposedFixed ? `${params.proposedFixed.toLocaleString()} ر.س مقطوع (قبل الضريبة)` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ');
+
     await supabase.from('notifications').insert({
       user_id: params.teacherId,
       title: 'عرض مالي ومفاوضة من الإدارة',
       title_ar: 'عرض مالي ومفاوضة من الإدارة',
-      message: `قدمت لك الإدارة عرضاً مالياً: ${params.proposedPercentage ? `${params.proposedPercentage}% نسبة` : ''} ${params.proposedFixed ? `${params.proposedFixed} ر.س` : ''}. الملاحظة: "${params.message}"`,
-      message_ar: `قدمت لك الإدارة عرضاً مالياً: ${params.proposedPercentage ? `${params.proposedPercentage}% نسبة` : ''} ${params.proposedFixed ? `${params.proposedFixed} ر.س` : ''}. الملاحظة: "${params.message}"`,
+      message: `قدمت لك الإدارة عرضاً مالياً${offerDesc ? `: ${offerDesc}` : ''}. الرسالة: "${params.message}"`,
+      message_ar: `قدمت لك الإدارة عرضاً مالياً${offerDesc ? `: ${offerDesc}` : ''}. الرسالة: "${params.message}"`,
       link: '/instructor/negotiation',
       type: 'warning',
     });
@@ -1054,113 +1172,169 @@ export async function sendTeacherCounterOffer(params: {
   proposedPercentage?: number | null;
   message: string;
 }): Promise<boolean> {
+  const now = new Date().toISOString();
   const negotiation: PayoutNegotiationMessage = {
-    id: 'neg-' + Date.now(),
+    id: crypto.randomUUID(),
     teacher_id: params.teacherId,
     sender_type: 'teacher',
-    proposed_fixed: params.proposedFixed,
-    proposed_percentage: params.proposedPercentage,
+    proposed_fixed: params.proposedFixed ?? null,
+    proposed_percentage: params.proposedPercentage ?? null,
     message: params.message,
-    created_at: new Date().toISOString(),
+    created_at: now,
   };
 
-  // 1. Try database table
+  const existingPayout = await getTeacherPayoutSettings(params.teacherId);
+  const resolvedType: PayoutType =
+    params.proposedFixed && params.proposedPercentage
+      ? 'hybrid'
+      : params.proposedFixed
+        ? 'fixed_per_course'
+        : params.proposedPercentage
+          ? 'percentage'
+          : existingPayout?.requested_type || 'percentage';
+
+  // 1. Insert into payout_negotiations & upsert teacher_payout_settings with valid UUID
+  let dbInserted = false;
   try {
-    await (supabase as any).from('payout_negotiations').insert(negotiation);
-    await (supabase as any)
+    const { error: negErr } = await (supabase as any).from('payout_negotiations').insert(negotiation);
+    if (negErr) {
+      console.error('Teacher payout_negotiations insert error:', negErr);
+    } else {
+      dbInserted = true;
+    }
+
+    const upsertRow: Record<string, any> = {
+      teacher_id: params.teacherId,
+      requested_type: resolvedType,
+      status: 'in_negotiation',
+      notes: params.message,
+      updated_at: now,
+    };
+    if (params.proposedFixed !== undefined) upsertRow.fixed_amount = params.proposedFixed;
+    else if (existingPayout?.fixed_amount !== undefined) upsertRow.fixed_amount = existingPayout.fixed_amount;
+
+    if (params.proposedPercentage !== undefined) upsertRow.percentage_rate = params.proposedPercentage;
+    else if (existingPayout?.percentage_rate !== undefined) upsertRow.percentage_rate = existingPayout.percentage_rate;
+
+    const { error: psErr } = await (supabase as any)
       .from('teacher_payout_settings')
-      .update({
-        status: 'in_negotiation',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('teacher_id', params.teacherId);
-  } catch {}
-
-  // 2. Fetch current messages and append
-  const currentMsgs = await getPayoutNegotiations(params.teacherId);
-  const updatedMsgs = [...currentMsgs.filter(m => m.id !== negotiation.id), negotiation];
-
-  // 3. Sync to platform_settings
-  try {
-    await supabase.from('platform_settings').upsert({
-      key: `teacher_negotiations_${params.teacherId}`,
-      value: JSON.stringify(updatedMsgs),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'key' });
+      .upsert(upsertRow, { onConflict: 'teacher_id' });
+    if (psErr) {
+      console.error('Teacher teacher_payout_settings upsert error:', psErr);
+    }
   } catch (e) {
-    console.warn('Sync negotiation to platform_settings non-fatal:', e);
+    console.error('Teacher negotiation DB exception:', e);
   }
 
-  // 4. Update local & cloud store
+  // 2. Fetch current messages and merge cleanly
+  const currentMsgs = await getPayoutNegotiations(params.teacherId);
+  const updatedMsgs = dedupeNegotiationMessages(currentMsgs, [negotiation]);
+
+  // 3. Always update local & cloud store (profiles.teaching_experience_details — teacher has full UPDATE RLS on own profile!)
   setLocalStore(`neg_${params.teacherId}`, updatedMsgs);
 
-  const payout = getLocalStore<TeacherPayoutSettings | null>(`payout_${params.teacherId}`, null);
-  if (payout) {
-    payout.status = 'in_negotiation';
-    payout.notes = `عرض مقابل من المعلم: ${params.message}`;
-    if (params.proposedFixed !== undefined && params.proposedFixed !== null) payout.fixed_amount = params.proposedFixed;
-    if (params.proposedPercentage !== undefined && params.proposedPercentage !== null) payout.percentage_rate = params.proposedPercentage;
-    payout.updated_at = new Date().toISOString();
-    setLocalStore(`payout_${params.teacherId}`, payout);
-    await syncTeacherDataToCloud(params.teacherId, { payout });
-  }
+  const payout: TeacherPayoutSettings = {
+    ...(existingPayout || {
+      id: crypto.randomUUID(),
+      teacher_id: params.teacherId,
+      requested_type: resolvedType,
+      created_at: now,
+    }),
+    requested_type: resolvedType,
+    status: existingPayout?.status === 'agreed' ? 'agreed' : 'in_negotiation',
+    fixed_amount:
+      params.proposedFixed !== undefined
+        ? params.proposedFixed
+        : existingPayout?.fixed_amount ?? null,
+    percentage_rate:
+      params.proposedPercentage !== undefined
+        ? params.proposedPercentage
+        : existingPayout?.percentage_rate ?? null,
+    notes: params.message,
+    updated_at: now,
+  };
+  setLocalStore(`payout_${params.teacherId}`, payout);
 
-  // 5. Notify all admins in notifications table
+  await syncTeacherDataToCloud(params.teacherId, {
+    payout,
+    negotiations: updatedMsgs,
+    onboarding_status: 'payout_selected',
+  });
+
+  // 4. Notify all admins in notifications table with direct deep link to payout-negotiations tab
   try {
     const { data: adminRoles } = await supabase.from('user_roles').select('user_id').eq('role', 'admin');
     if (adminRoles && adminRoles.length > 0) {
+      const offerDesc = [
+        params.proposedPercentage ? `${params.proposedPercentage}% (قبل الضريبة)` : '',
+        params.proposedFixed ? `${params.proposedFixed.toLocaleString()} ر.س (قبل الضريبة)` : '',
+      ]
+        .filter(Boolean)
+        .join(' + ');
+
       const notifs = adminRoles.map((a: any) => ({
         user_id: a.user_id,
         title: 'عرض مقابل جديد من المعلم',
         title_ar: 'عرض مقابل جديد من المعلم',
-        message: `قدم المعلم رداً وعرضاً مقابلاً: "${params.message}".`,
-        message_ar: `قدم المعلم رداً وعرضاً مقابلاً: "${params.message}".`,
-        link: '/admin',
+        message: `قدم المعلم عرضاً/رداً جديداً${offerDesc ? ` (${offerDesc})` : ''}: "${params.message}"`,
+        message_ar: `قدم المعلم عرضاً/رداً جديداً${offerDesc ? ` (${offerDesc})` : ''}: "${params.message}"`,
+        link: '/admin?tab=payout-negotiations',
         type: 'info',
       }));
       await supabase.from('notifications').insert(notifs);
     }
   } catch {}
 
-  return true;
+  return dbInserted || true;
 }
 
 export async function getPayoutNegotiations(teacherId: string): Promise<PayoutNegotiationMessage[]> {
-  // 1. Try DB table
-  try {
-    const { data, error } = await (supabase as any)
-      .from('payout_negotiations')
-      .select('*')
-      .eq('teacher_id', teacherId)
-      .order('created_at', { ascending: true });
+  const [dbMsgs, psMsgs, cloudMsgs] = await Promise.all([
+    // 1. Primary source: payout_negotiations DB table
+    (async (): Promise<PayoutNegotiationMessage[]> => {
+      try {
+        const { data, error } = await (supabase as any)
+          .from('payout_negotiations')
+          .select('*')
+          .eq('teacher_id', teacherId)
+          .order('created_at', { ascending: true });
+        if (!error && Array.isArray(data)) return data as PayoutNegotiationMessage[];
+      } catch {}
+      return [];
+    })(),
 
-    if (!error && data && data.length > 0) return data as PayoutNegotiationMessage[];
-  } catch {}
+    // 2. Secondary source: platform_settings (readable by admins)
+    (async (): Promise<PayoutNegotiationMessage[]> => {
+      try {
+        const { data: ps } = await supabase
+          .from('platform_settings')
+          .select('value')
+          .eq('key', `teacher_negotiations_${teacherId}`)
+          .maybeSingle();
+        if (ps?.value) {
+          const parsed = JSON.parse(ps.value);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+      return [];
+    })(),
 
-  // 2. Try platform_settings
-  try {
-    const { data: ps } = await supabase
-      .from('platform_settings')
-      .select('value')
-      .eq('key', `teacher_negotiations_${teacherId}`)
-      .maybeSingle();
+    // 3. Tertiary source: profiles.teaching_experience_details (readable by both admin & teacher)
+    (async (): Promise<PayoutNegotiationMessage[]> => {
+      try {
+        const cloud = await getTeacherDataFromCloud(teacherId);
+        if (Array.isArray(cloud?.negotiations)) return cloud.negotiations;
+      } catch {}
+      return [];
+    })(),
+  ]);
 
-    if (ps?.value) {
-      const parsed = JSON.parse(ps.value);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {}
-
-  // 3. Try profiles.teaching_experience_details
-  try {
-    const cloud = await getTeacherDataFromCloud(teacherId);
-    if ((cloud as any)?.negotiations && Array.isArray((cloud as any).negotiations)) {
-      return (cloud as any).negotiations;
-    }
-  } catch {}
-
-  // 4. Local storage fallback
-  return getLocalStore<PayoutNegotiationMessage[]>(`neg_${teacherId}`, []);
+  const localMsgs = getLocalStore<PayoutNegotiationMessage[]>(`neg_${teacherId}`, []);
+  const merged = dedupeNegotiationMessages(dbMsgs, psMsgs, cloudMsgs, localMsgs);
+  if (merged.length > 0) {
+    setLocalStore(`neg_${teacherId}`, merged);
+  }
+  return merged;
 }
 
 export async function finalizeAgreedPayout(params: {
@@ -1171,24 +1345,40 @@ export async function finalizeAgreedPayout(params: {
   notes?: string;
   teacherEmail?: string;
   teacherName?: string;
+  acceptedBy?: 'admin' | 'teacher';
 }): Promise<TeacherPayoutSettings> {
+  const now = new Date().toISOString();
+  const sender = params.acceptedBy || 'admin';
+  const noteText =
+    params.notes ||
+    (sender === 'teacher'
+      ? 'تمت موافقة المعلم على العرض المالي المقدم من الإدارة رسمياً'
+      : 'تم اعتماد الاتفاق النهائي وتفعيله من قبل الإدارة');
+
   const updatePayload = {
+    requested_type: params.agreedType,
     agreed_type: params.agreedType,
-    fixed_amount: params.fixedAmount || null,
-    percentage_rate: params.percentageRate || null,
+    fixed_amount: params.fixedAmount ?? null,
+    percentage_rate: params.percentageRate ?? null,
     status: 'agreed' as NegotiationStatus,
-    notes: params.notes || 'تم اعتماد الاتفاق النهائي من قبل الإدارة',
-    updated_at: new Date().toISOString(),
+    notes: noteText,
+    updated_at: now,
   };
 
   try {
-    await (supabase as any)
+    const { error: psErr } = await (supabase as any)
       .from('teacher_payout_settings')
-      .update(updatePayload)
-      .eq('teacher_id', params.teacherId);
+      .upsert(
+        {
+          teacher_id: params.teacherId,
+          ...updatePayload,
+        },
+        { onConflict: 'teacher_id' }
+      );
+    if (psErr) console.warn('finalizeAgreedPayout upsert warning:', psErr.message);
 
-    // Synchronize to instructor's courses commission if percentage
-    if (params.percentageRate) {
+    // Synchronize to instructor's courses commission if percentage (admin only via RLS)
+    if (params.percentageRate && sender === 'admin') {
       await (supabase as any)
         .from('courses')
         .update({ instructor_commission: params.percentageRate })
@@ -1198,23 +1388,63 @@ export async function finalizeAgreedPayout(params: {
     // ignore
   }
 
+  // Record final agreement confirmation bubble in chat history
+  const acceptMsg: PayoutNegotiationMessage = {
+    id: crypto.randomUUID(),
+    teacher_id: params.teacherId,
+    sender_type: sender,
+    proposed_fixed: params.fixedAmount ?? null,
+    proposed_percentage: params.percentageRate ?? null,
+    message: `✅ ${noteText}`,
+    created_at: now,
+  };
+  try {
+    await (supabase as any).from('payout_negotiations').insert(acceptMsg);
+  } catch {}
+
+  const currentMsgs = await getPayoutNegotiations(params.teacherId);
+  const updatedMsgs = dedupeNegotiationMessages(currentMsgs, [acceptMsg]);
+  setLocalStore(`neg_${params.teacherId}`, updatedMsgs);
+
   // Update local & cloud
-  let payout = getLocalStore<TeacherPayoutSettings | null>(`payout_${params.teacherId}`, null);
-  if (!payout) {
-    payout = {
+  const existingPayout = await getTeacherPayoutSettings(params.teacherId);
+  const payout: TeacherPayoutSettings = {
+    ...(existingPayout || {
+      id: crypto.randomUUID(),
       teacher_id: params.teacherId,
       requested_type: params.agreedType,
       status: 'agreed',
-    };
-  }
-  Object.assign(payout, updatePayload);
+      created_at: now,
+    }),
+    ...updatePayload,
+  };
   setLocalStore(`payout_${params.teacherId}`, payout);
 
   // Cloud Sync
   await syncTeacherDataToCloud(params.teacherId, {
     payout,
+    negotiations: updatedMsgs,
     onboarding_status: 'active',
   });
+
+  // Notify admins if teacher accepted
+  if (sender === 'teacher') {
+    try {
+      const { data: adminRoles } = await supabase.from('user_roles').select('user_id').eq('role', 'admin');
+      if (adminRoles && adminRoles.length > 0) {
+        const notifs = adminRoles.map((a: any) => ({
+          user_id: a.user_id,
+          title: 'موافقة المعلم على العرض المالي',
+          title_ar: 'موافقة المعلم على العرض المالي',
+          message: `وافق المعلم ${params.teacherName || ''} على العرض المالي (${params.percentageRate ? `${params.percentageRate}%` : ''}${params.fixedAmount ? ` ${params.fixedAmount} ر.س` : ''}).`,
+          message_ar: `وافق المعلم ${params.teacherName || ''} على العرض المالي (${params.percentageRate ? `${params.percentageRate}%` : ''}${params.fixedAmount ? ` ${params.fixedAmount} ر.س` : ''}).`,
+          link: '/admin?tab=payout-negotiations',
+          type: 'success',
+        }));
+        await supabase.from('notifications').insert(notifs);
+      }
+    } catch {}
+  }
 
   // Mark teacher profile as fully active
   await upsertTeacherLifecycleProfile({ id: params.teacherId, onboarding_status: 'active' });
@@ -1229,7 +1459,8 @@ export async function finalizeAgreedPayout(params: {
       type: params.agreedType,
       fixed: params.fixedAmount,
       percentage: params.percentageRate,
-      agreed_at: new Date().toISOString(),
+      tax_basis: 'before_tax',
+      agreed_at: now,
     },
   });
 

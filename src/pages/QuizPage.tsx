@@ -8,8 +8,8 @@ const QuizPage = () => {
   if (!quizId) return null;
 
   return (
-    <div className="min-h-screen bg-background py-8 px-4">
-      <QuizPlayer quizId={quizId} onBack={() => navigate(-1)} />
+    <div className="min-h-screen w-full bg-background">
+      <QuizPlayer quizId={quizId} requireStartClick={true} onBack={() => navigate(-1)} />
     </div>
   );
 };

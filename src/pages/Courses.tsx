@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import LazyImage from "@/components/ui/LazyImage";
-import { Search, Clock, Users, Star, Filter, GraduationCap, ChevronLeft, ChevronRight, Home, Heart } from "lucide-react";
+import { Search, Clock, Users, Star, Filter, GraduationCap, ChevronLeft, ChevronRight, Home, Heart, X, UserCheck, ClipboardList } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { OnboardingTooltip } from "@/components/onboarding/OnboardingTooltip";
 import { useWishlist } from "@/hooks/useWishlist";
@@ -60,10 +60,11 @@ const Courses = () => {
   const { user, role } = useAuth();
   const { startOnboarding, state } = useOnboarding();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isRTL = language === "ar";
 
   const universityFromUrl = searchParams.get("university");
+  const instructorFromUrl = searchParams.get("instructor");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedUniversity, setSelectedUniversity] = useState<string>(universityFromUrl || "all");
@@ -143,17 +144,49 @@ const Courses = () => {
     },
   });
 
+  // Fetch instructor details when filtering by ?instructor=<id>
+  const { data: selectedInstructorInfo } = useQuery({
+    queryKey: ["course-filter-instructor", instructorFromUrl],
+    enabled: !!instructorFromUrl,
+    queryFn: async () => {
+      if (!instructorFromUrl) return null;
+      const [cardRes, profileRes] = await Promise.all([
+        (supabase as any)
+          .from("teacher_cards")
+          .select("display_name, display_name_ar, headline, headline_ar, photo_url")
+          .eq("instructor_id", instructorFromUrl)
+          .maybeSingle(),
+        supabase
+          .from("profiles")
+          .select("full_name, full_name_ar, avatar_url, specialty")
+          .eq("id", instructorFromUrl)
+          .maybeSingle(),
+      ]);
+      const card = cardRes.data;
+      const prof = profileRes.data as any;
+      return {
+        name: isRTL
+          ? card?.display_name_ar || card?.display_name || prof?.full_name_ar || prof?.full_name || "المعلم"
+          : card?.display_name || card?.display_name_ar || prof?.full_name || prof?.full_name_ar || "Instructor",
+        headline: isRTL
+          ? card?.headline_ar || card?.headline || prof?.specialty || ""
+          : card?.headline || card?.headline_ar || prof?.specialty || "",
+        photo: card?.photo_url || prof?.avatar_url || null,
+      };
+    },
+  });
+
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedMajor, selectedUniversity, selectedCollege]);
+  }, [searchQuery, selectedMajor, selectedUniversity, selectedCollege, instructorFromUrl]);
 
   // Instructors see all courses on the platform, but their own uploaded courses are marked as free
   const isInstructorView = role === 'instructor' && !!user?.id;
 
   // Fetch courses with server-side pagination
   const { data: coursesData, isLoading } = useQuery({
-    queryKey: ["courses", searchQuery, selectedMajor, selectedUniversity, selectedCollege, currentPage, role || 'public', isInstructorView ? user?.id : ''],
+    queryKey: ["courses", searchQuery, selectedMajor, selectedUniversity, selectedCollege, instructorFromUrl || "", currentPage, role || 'public', isInstructorView ? user?.id : ''],
     queryFn: async () => {
       let query = supabase
         .from("courses")
@@ -185,6 +218,10 @@ const Courses = () => {
 
       if (selectedMajor && selectedMajor !== "all") {
         query = query.eq("major_id", selectedMajor);
+      }
+
+      if (instructorFromUrl) {
+        query = query.eq("instructor_id", instructorFromUrl);
       }
 
       const { data, error, count } = await query;
@@ -283,11 +320,18 @@ const Courses = () => {
     setSelectedMajor("all");
   };
 
+  const clearInstructorFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("instructor");
+    setSearchParams(next);
+  };
+
   const clearFilters = () => {
     setSearchQuery("");
     setSelectedUniversity("all");
     setSelectedCollege("all");
     setSelectedMajor("all");
+    if (instructorFromUrl) clearInstructorFilter();
   };
 
   return (
@@ -329,6 +373,48 @@ const Courses = () => {
       </div>
 
       <div className="container mx-auto px-4 py-8">
+        {/* Instructor Filter Banner (when navigated from Homepage Teacher Card) */}
+        {instructorFromUrl && (
+          <Card className="mb-6 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-primary/10 to-transparent">
+            <CardContent className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                {selectedInstructorInfo?.photo ? (
+                  <img
+                    src={selectedInstructorInfo.photo}
+                    alt={selectedInstructorInfo.name}
+                    className="w-12 h-12 rounded-full object-cover ring-2 ring-amber-400/60"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                    <UserCheck className="w-6 h-6" />
+                  </div>
+                )}
+                <div>
+                  <p className="text-xs text-amber-400 font-semibold">
+                    {isRTL ? "عرض دورات المعلم" : "Showing Teacher's Courses"}
+                  </p>
+                  <h2 className="text-lg sm:text-xl font-bold">
+                    {selectedInstructorInfo?.name || (isRTL ? "دورات المعلم" : "Instructor Courses")}
+                  </h2>
+                  {selectedInstructorInfo?.headline && (
+                    <p className="text-xs text-muted-foreground">{selectedInstructorInfo.headline}</p>
+                  )}
+                </div>
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={clearInstructorFilter}
+                className="gap-1.5 border-amber-500/40 hover:bg-amber-500/10"
+              >
+                <X className="w-4 h-4" />
+                {isRTL ? "عرض جميع الدورات" : "Show All Courses"}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Filters Section */}
         <Card className="mb-8">
           <CardHeader className="pb-4">
@@ -469,6 +555,12 @@ const Courses = () => {
                     <div className="w-full h-full flex items-center justify-center">
                       <GraduationCap className="h-16 w-16 text-primary/40" />
                     </div>
+                  )}
+                  {(course as any).category === 'questions' && (
+                    <Badge className="absolute bottom-3 left-3 z-10 bg-emerald-600 text-white border-0 gap-1 shadow-sm">
+                      <ClipboardList className="h-3 w-3" />
+                      {isRTL ? "دورة أسئلة" : "Questions Course"}
+                    </Badge>
                   )}
                   {course.is_featured && (
                     <Badge className="absolute top-3 left-3 bg-yellow-500 z-10">

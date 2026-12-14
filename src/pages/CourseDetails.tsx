@@ -53,6 +53,7 @@ import { CourseReviews } from "@/components/course/CourseReviews";
 import { CourseDetailsCard } from "@/components/course/CourseDetailsCard";
 import { CourseChat } from "@/components/course/CourseChat";
 import { CourseDiscussions } from "@/components/course/CourseDiscussions";
+import { CourseQuestionsExperience } from "@/components/quiz/CourseQuestionsExperience";
 import { CourseCommunityChat } from "@/components/community/CourseCommunityChat";
 import { CourseQRCode } from "@/components/dashboard/CourseQRCode";
 import {
@@ -481,6 +482,8 @@ const CourseDetails = () => {
   const totalChaptersCount = chaptersWithContent.length || 1;
   const accessibleChapterCount = Math.min(totalChaptersCount, accessibleChapterIds.size);
 
+  const isQuestionsCourse = (course as any)?.category === 'questions';
+
   // Admin: free access to everything. Instructor: free access to own courses only.
   const hasStaffFreeAccess = role === 'admin'
     || (role === 'instructor' && !!user && !!(course as any)?.instructor_id && (course as any).instructor_id === user.id);
@@ -493,6 +496,11 @@ const CourseDetails = () => {
 
     if (paidPercentage >= 100) return true;
     if (!chapterId) return true; // lessons without chapters are always accessible
+    if (isQuestionsCourse && lessons.length === 0 && chapters.length > 0) {
+      const unlockedCount = Math.max(1, Math.ceil((paidPercentage / 100) * chapters.length));
+      const chIndex = chapters.findIndex(ch => ch.id === chapterId);
+      return chIndex >= 0 && chIndex < unlockedCount;
+    }
     return accessibleChapterIds.has(chapterId);
   };
 
@@ -701,7 +709,18 @@ const CourseDetails = () => {
                         </div>
                         <Progress value={progressPercent} className="h-2" />
                       </div>
-                      {lessons.length > 0 ? (
+                      {isQuestionsCourse ? (
+                        <Button
+                          className="w-full btn-gold font-bold"
+                          size="lg"
+                          onClick={() => {
+                            document.getElementById('questions-course-hub')?.scrollIntoView({ behavior: 'smooth' });
+                          }}
+                        >
+                          <ClipboardList className="h-4 w-4 me-2" />
+                          {isRTL ? "دخول بنك الأسئلة والامتحانات" : "Open Question Bank & Exams"}
+                        </Button>
+                      ) : lessons.length > 0 ? (
                         <Button className="w-full" size="lg" asChild>
                           <Link to={`/courses/${(course as any)?.slug || courseUUID || id}/lessons/${lessons[0].id}`}>
                             <Play className="h-4 w-4 mr-2" />{isRTL ? "متابعة التعلم" : "Continue Learning"}
@@ -799,7 +818,29 @@ const CourseDetails = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Content */}
           <div className="lg:col-span-2 space-y-8">
-            {/* Course Content - grouped by chapters */}
+            {/* Question-Bank Course Experience (Sections + Full-Screen Exams + Random Exam + Mistakes Flashcards) */}
+            {(isQuestionsCourse || (lessons.length === 0 && quizzes.length > 0)) ? (
+              <CourseQuestionsExperience
+                courseId={courseUUID || id!}
+                courseTitle={isRTL ? (course?.title_ar || course?.title || '') : (course?.title || course?.title_ar || '')}
+                chapters={chapters}
+                quizzes={quizzes}
+                hasFullAccess={hasStaffFreeAccess || (isEnrolledActive && !enrollmentExpired && paidPercentage >= 100)}
+                isChapterAccessible={isChapterAccessible}
+                onRequestEnroll={() => {
+                  if (!user) {
+                    navigate('/login');
+                    return;
+                  }
+                  if (course?.price === 0 || course?.price === null) {
+                    handleEnroll();
+                  } else {
+                    navigate(`/checkout/${courseUUID || id}?installment=100`);
+                  }
+                }}
+              />
+            ) : (
+            /* Course Content - grouped by chapters */
             <Card data-onboarding="course-content">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -1053,6 +1094,7 @@ const CourseDetails = () => {
                 )}
               </CardContent>
             </Card>
+            )}
 
             {/* Reviews Section */}
             <CourseReviews courseId={courseUUID || id!} isRTL={isRTL} />

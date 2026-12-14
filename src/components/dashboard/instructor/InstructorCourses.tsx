@@ -26,13 +26,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { BookOpen, Users, Clock, Plus, Edit, Eye, ArrowLeft, Video, Upload, X, Loader2, ImageIcon, QrCode, Sparkles, Link2, Megaphone, Radio } from 'lucide-react';
+import { BookOpen, Users, Clock, Plus, Edit, Eye, ArrowLeft, Video, Upload, X, Loader2, ImageIcon, QrCode, Sparkles, Link2, Megaphone, Radio, ClipboardList } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
 import { InstructorChapters } from './InstructorChapters';
 import { CourseQRCode } from '@/components/dashboard/CourseQRCode';
 import { CourseAdTemplate } from '@/components/dashboard/CourseAdTemplate';
 import { translateTextWithAI } from '@/lib/aiTranslation';
+import { getTeacherPayoutSettings } from '@/lib/teacherLifecycleService';
+import { TeacherEarningsOfferModal } from './TeacherEarningsOfferModal';
 
 interface Course {
   id: string;
@@ -56,7 +58,7 @@ interface InstructorCoursesProps {
 
 export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorCoursesProps) => {
   const { dir } = useLanguage();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const language = dir === 'rtl' ? 'ar' : 'en';
 
   // learning_outcomes columns are text[] NOT NULL — always send an array
@@ -73,8 +75,13 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
-  const [selectedCourse, setSelectedCourse] = useState<{ id: string; title: string } | null>(null);
+  const [selectedCourse, setSelectedCourse] = useState<{ id: string; title: string; isQuestionsCourse?: boolean } | null>(null);
   const [translating, setTranslating] = useState<'ar' | 'en' | null>(null);
+  const [questionsMode, setQuestionsMode] = useState(false);
+  // Pre-course Earnings & Offer gate modal (shown on first course creation click after signup)
+  const [earningsOfferModalOpen, setEarningsOfferModalOpen] = useState(false);
+  const [pendingCreateMode, setPendingCreateMode] = useState<'recorded' | 'live' | 'questions' | null>(null);
+  const [hasCheckedPayout, setHasCheckedPayout] = useState<boolean | null>(null);
   const [formData, setFormData] = useState({
     title: '',
     title_ar: '',
@@ -255,15 +262,50 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
   };
 
   useEffect(() => {
-    if (user) fetchCourses();
+    if (user) {
+      fetchCourses();
+      getTeacherPayoutSettings(user.id)
+        .then((s) => setHasCheckedPayout(Boolean(s)))
+        .catch(() => setHasCheckedPayout(false));
+    }
   }, [user]);
 
-  // If a course is selected, show chapters management
+  const openCreateCourseFlow = (mode: 'recorded' | 'live' | 'questions') => {
+    setEditingCourse(null);
+    resetForm();
+    setLiveMode(mode === 'live');
+    setQuestionsMode(mode === 'questions');
+    setActiveTab('info');
+    setIsDialogOpen(true);
+  };
+
+  const handleStartCreateCourse = async (mode: 'recorded' | 'live' | 'questions') => {
+    if (!user) return;
+    let hasPayout = hasCheckedPayout;
+    if (hasPayout === null) {
+      try {
+        const s = await getTeacherPayoutSettings(user.id);
+        hasPayout = Boolean(s);
+        setHasCheckedPayout(hasPayout);
+      } catch {
+        hasPayout = false;
+      }
+    }
+    if (!hasPayout) {
+      setPendingCreateMode(mode);
+      setEarningsOfferModalOpen(true);
+      return;
+    }
+    openCreateCourseFlow(mode);
+  };
+
+  // If a course is selected, show chapters/sections management
   if (selectedCourse) {
     return (
       <InstructorChapters
         courseId={selectedCourse.id}
         courseTitle={selectedCourse.title}
+        isQuestionsCourse={selectedCourse.isQuestionsCourse}
         onBack={() => setSelectedCourse(null)}
       />
     );
@@ -345,6 +387,7 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
 
             price_includes_tax: formData.price_includes_tax,
             expected_students: formData.expected_students || null,
+            category: questionsMode ? 'questions' : 'academic',
             slug: slug,
           } as any)
           .select()
@@ -372,15 +415,18 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
 
         toast.success(t.successAdd);
 
-        // Navigate to chapters page for the new course
+        // Navigate to chapters/sections page for the new course
+        const createdAsQuestions = questionsMode;
         setIsDialogOpen(false);
         setEditingCourse(null);
+        setQuestionsMode(false);
         resetForm();
         fetchCourses();
         if (newCourse) {
           setSelectedCourse({
             id: newCourse.id,
             title: language === 'ar' ? newCourse.title_ar : newCourse.title,
+            isQuestionsCourse: createdAsQuestions || (newCourse as any).category === 'questions',
           });
         }
         return;
@@ -555,9 +601,9 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>{t.title}</CardTitle>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {showViewAll && (
             <Button variant="ghost" size="sm" onClick={onViewAll}>
               {t.viewAll}
@@ -567,42 +613,61 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
           <Button
             size="sm"
             variant="outline"
+            className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+            onClick={() => handleStartCreateCourse('questions')}
+          >
+            <ClipboardList className="w-4 h-4 me-2" />
+            {language === 'ar' ? 'دورة أسئلة' : 'Questions Course'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             className="border-primary/40"
-            onClick={() => {
-              setEditingCourse(null);
-              resetForm();
-              setLiveMode(true);
-              setActiveTab('info');
-              setIsDialogOpen(true);
-            }}
+            onClick={() => handleStartCreateCourse('live')}
           >
             <Radio className="w-4 h-4 me-2" />
             {language === 'ar' ? 'دورة مباشرة' : 'Live course'}
+          </Button>
+          <Button
+            size="sm"
+            className="bg-gradient-gold"
+            onClick={() => handleStartCreateCourse('recorded')}
+          >
+            <Plus className="w-4 h-4 me-2" />
+            {t.addCourse}
           </Button>
           <Dialog open={isDialogOpen} onOpenChange={(open) => {
             setIsDialogOpen(open);
             if (!open) {
               setEditingCourse(null);
               setLiveMode(false);
+              setQuestionsMode(false);
               resetForm();
             }
           }}>
-            <DialogTrigger asChild>
-              <Button size="sm" className="bg-gradient-gold" onClick={() => { setLiveMode(false); setActiveTab('info'); }}>
-                <Plus className="w-4 h-4 me-2" />
-                {t.addCourse}
-              </Button>
-            </DialogTrigger>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>
                   {editingCourse
                     ? t.editCourse
-                    : liveMode
-                      ? (language === 'ar' ? 'إنشاء دورة مباشرة' : 'Create live course')
-                      : t.addCourse}
+                    : questionsMode
+                      ? (language === 'ar' ? 'إنشاء دورة أسئلة (امتحانات إلكترونية)' : 'Create Questions Course')
+                      : liveMode
+                        ? (language === 'ar' ? 'إنشاء دورة مباشرة' : 'Create live course')
+                        : t.addCourse}
                 </DialogTitle>
               </DialogHeader>
+
+              {questionsMode && !editingCourse && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4 shrink-0" />
+                  <span>
+                    {language === 'ar'
+                      ? 'بعد حفظ بيانات الدورة، سينقلك النظام مباشرة لإضافة الأقسام والامتحانات الإلكترونية (يدوياً أو من ملف إكسل).'
+                      : 'After saving, you will be taken straight to add sections and electronic exams (manually or via Excel).'}
+                  </span>
+                </div>
+              )}
 
               {liveMode && !editingCourse && (
                 <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-muted mt-2">
@@ -1079,6 +1144,12 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
                     <Badge variant={course.is_active ? 'default' : 'secondary'}>
                       {course.is_active ? t.active : t.inactive}
                     </Badge>
+                    {(course as any).category === 'questions' && (
+                      <Badge className="bg-emerald-600 text-white gap-1">
+                        <ClipboardList className="w-3 h-3" />
+                        {language === 'ar' ? 'دورة أسئلة' : 'Questions'}
+                      </Badge>
+                    )}
                     {course.is_featured && (
                       <Badge className="bg-gradient-gold text-primary-foreground">
                         {t.featured}
@@ -1137,11 +1208,21 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
                     className="btn-gold gap-1"
                     onClick={() => setSelectedCourse({ 
                       id: course.id, 
-                      title: language === 'ar' ? course.title_ar : course.title 
+                      title: language === 'ar' ? course.title_ar : course.title,
+                      isQuestionsCourse: (course as any).category === 'questions',
                     })}
                   >
-                    <Video className="w-3.5 h-3.5" />
-                    {language === 'ar' ? 'الفصول والدروس' : 'Chapters & Lessons'}
+                    {(course as any).category === 'questions' ? (
+                      <>
+                        <ClipboardList className="w-3.5 h-3.5" />
+                        {language === 'ar' ? 'الأقسام والامتحانات' : 'Sections & Exams'}
+                      </>
+                    ) : (
+                      <>
+                        <Video className="w-3.5 h-3.5" />
+                        {language === 'ar' ? 'الفصول والدروس' : 'Chapters & Lessons'}
+                      </>
+                    )}
                   </Button>
                   <Button variant="ghost" size="icon" onClick={() => openEditDialog(course)}>
                     <Edit className="w-4 h-4" />
@@ -1181,6 +1262,22 @@ export const InstructorCourses = ({ limit, showViewAll, onViewAll }: InstructorC
           studyYear={adCourse.studyYear}
           subjectName={adCourse.subjectName}
           subjectCode={adCourse.subjectCode}
+        />
+      )}
+      {/* Pre-Course Earnings & Offer Setup Modal (shown on first course creation click) */}
+      {user && (
+        <TeacherEarningsOfferModal
+          open={earningsOfferModalOpen}
+          onOpenChange={setEarningsOfferModalOpen}
+          teacherId={user.id}
+          teacherEmail={profile?.email || user.email}
+          teacherName={profile?.full_name || undefined}
+          onSubmitted={() => {
+            setHasCheckedPayout(true);
+            const nextMode = pendingCreateMode || 'recorded';
+            setPendingCreateMode(null);
+            openCreateCourseFlow(nextMode);
+          }}
         />
       )}
     </Card>

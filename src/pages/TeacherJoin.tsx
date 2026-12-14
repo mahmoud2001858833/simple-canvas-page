@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { motion } from 'framer-motion';
@@ -13,11 +13,9 @@ import {
   Check,
   FileSignature,
   GraduationCap,
-  Layers,
   Loader2,
   Lock,
   Mail,
-  Percent,
   Play,
   ShieldCheck,
   Sparkles,
@@ -30,14 +28,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Slider } from '@/components/ui/slider';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { useAuth } from '@/contexts/AuthContext';
 import { isValidEmail, normalizeEmail } from '@/lib/email';
-import { DEFAULT_TEACHER_POLICIES, type PayoutType } from '@/lib/teacherLifecycleService';
-import { DEFAULT_PERCENTAGE_RATE, submitTeacherJoin } from '@/lib/teacherJoinService';
+import { DEFAULT_TEACHER_POLICIES } from '@/lib/teacherLifecycleService';
+import { submitTeacherJoin } from '@/lib/teacherJoinService';
 import { cn } from '@/lib/utils';
 
 // Teacher promo video (1920x1080, 53s).
@@ -58,8 +55,8 @@ const COUNTRY_CODES = [
 const TEACHING_YEARS = ['أقل من سنة', '1 - 3 سنوات', '3 - 5 سنوات', '5 - 10 سنوات', 'أكثر من 10 سنوات'];
 
 const BENEFITS = [
-  { icon: Percent, title: 'حتى 80% من كل اشتراك', text: 'أرباحك تكبر مع كل طالب جديد، بلا سقف.' },
-  { icon: CalendarCheck, title: 'تحويل شهري ثابت', text: 'مستحقاتك تصل حسابك البنكي بحلول يوم 5 من كل شهر.' },
+  { icon: Banknote, title: 'نموذج شراكة وأرباح مرن', text: 'تتعرف على خيارات الأرباح وتختار العرض الأنسب لك فور إنشاء حسابك والبدء بإنشاء أول دورة.' },
+  { icon: CalendarCheck, title: 'تحويل شهري ثابت', text: 'مستحقاتك تصل حسابك البنكي الموثّق بانتظام وشفافية كاملة.' },
   { icon: ShieldCheck, title: 'محتواك محمي', text: 'حماية الفيديو ورصد محاولات تصوير الشاشة لكل دورة.' },
   { icon: Users, title: 'طلاب جاهزون', text: 'طلاب جامعات ينتظرون شرحاً أوضح لموادهم.' },
   { icon: BrainCircuit, title: 'أدوات ذكاء اصطناعي', text: 'مساعد ذكي، بنك أسئلة، وتحليلات تفاعل الطلاب.' },
@@ -67,21 +64,15 @@ const BENEFITS = [
 ];
 
 const STEPS = [
-  { icon: FileSignature, title: 'سجّل ووقّع', text: 'صفحة واحدة: معلوماتك، أرباحك، والعقد. دقيقتان فقط.' },
-  { icon: Video, title: 'صوّر دورتك', text: 'ارفع دروسك من لوحة المعلم، وفريقنا يراجعها ويعتمدها.' },
-  { icon: Banknote, title: 'استلم أرباحك', text: 'تابع اشتراكات طلابك وأرباحك لحظة بلحظة.' },
-];
-
-const PAYOUT_OPTIONS: { id: PayoutType; title: string; text: string; icon: typeof Percent; badge?: string }[] = [
-  { id: 'percentage', title: 'نسبة من المبيعات', text: 'نسبة من كل اشتراك، تكبر مع عدد الطلاب.', icon: Percent, badge: 'الأكثر اختياراً' },
-  { id: 'fixed_per_course', title: 'مبلغ ثابت للدورة', text: 'مبلغ مقطوع مقابل إعداد الدورة وتسليمها.', icon: Banknote },
-  { id: 'hybrid', title: 'هجين', text: 'مبلغ مقدّم + نسبة مستمرة من الاشتراكات.', icon: Layers },
+  { icon: FileSignature, title: 'سجّل ووقّع', text: 'صفحة واحدة: معلوماتك وتوقيع العقد في دقيقتين فقط.' },
+  { icon: Video, title: 'أنشئ دورتك واتفق على الأرباح', text: 'عند النقر على «إنشاء دورة» تظهر لك خيارات الشراكة والأرباح لتختار الأنسب وتبدأ رفع دروسك.' },
+  { icon: Banknote, title: 'استلم أرباحك', text: 'تابع اشتراكات طلابك وأرباحك لحظة بلحظة من لوحة المعلم.' },
 ];
 
 const FAQS = [
   { q: 'من يملك المحتوى الذي أصوّره؟', a: 'أنت صاحب المحتوى، والعقد يمنح جسوركم حق النشر الحصري طوال مدة العقد فقط، فلا يُنشر في منصات أخرى دون إذن خطي.' },
-  { q: 'متى وكيف أستلم أرباحي؟', a: 'تُحوَّل أرباحك حسب النموذج المتفق عليه بحلول اليوم الخامس من كل شهر إلى حسابك البنكي الموثّق. تضيف بياناتك البنكية من لوحة المعلم قبل أول تحويل.' },
-  { q: 'هل النسبة نهائية؟', a: 'نسبة 80% هي العرض الافتراضي. إذا اخترت «أطلب عرضاً مختلفاً» يراجع فريقنا طلبك ويرسل لك عرضاً تتفاوض عليه من لوحة المعلم.' },
+  { q: 'متى وكيف أتعرف على تفاصيل الأرباح وأستلم مستحقاتي؟', a: 'بمجرد إنشاء حسابك والدخول إلى لوحة المعلم والنقر على «إنشاء دورة»، تظهر لك كافة خيارات ونماذج الأرباح لتختار العرض الأنسب أو تتفاوض مباشرة مع الإدارة، وتُحوَّل مستحقاتك شهرياً لحسابك البنكي.' },
+  { q: 'هل أستطيع التفاوض على نموذج الأرباح؟', a: 'نعم بالتأكيد. داخل لوحة المعلم تتوفر غرفة مفاوضة مباشرة مع الإدارة المالية لاختيار النموذج المناسب (نسبة مبيعات، مبلغ مقطوع، أو هجين).' },
   { q: 'هل أحتاج معدات احترافية؟', a: 'لا. يكفي ميكروفون جيد وتطبيق تسجيل شاشة. نرسل لك بعد الانضمام القالب الرسمي وقائمة التطبيقات والنصائح.' },
   { q: 'هل أستطيع التدريس إلى جانب عملي؟', a: 'نعم، أغلب معلمينا يدرّسون في الجامعات أو المدارس. تصوّر دوراتك بالوقت الذي يناسبك.' },
 ];
@@ -99,15 +90,10 @@ const joinSchema = z
     specialty: z.string().trim().min(2, 'اكتب تخصصك أو المواد التي تدرّسها'),
     teachingYears: z.string().min(1, 'اختر سنوات الخبرة'),
     bio: z.string().max(500, 'النبذة 500 حرف كحد أقصى'),
-    payoutType: z.enum(['percentage', 'fixed_per_course', 'hybrid']),
-    fixedAmount: z.string(),
     signedName: z.string().trim().min(3, 'اكتب اسمك الكامل للتوقيع'),
     agreed: z.literal(true, { errorMap: () => ({ message: 'يجب الموافقة على بنود العقد' }) }),
   })
   .superRefine((v, ctx) => {
-    if (v.payoutType !== 'percentage' && !(Number(v.fixedAmount) > 0)) {
-      ctx.addIssue({ code: 'custom', path: ['fixedAmount'], message: 'اكتب المبلغ الذي تقترحه للدورة' });
-    }
     const norm = (s: string) => s.trim().replace(/\s+/g, ' ');
     if (norm(v.signedName) !== norm(v.fullName)) {
       ctx.addIssue({ code: 'custom', path: ['signedName'], message: 'التوقيع يجب أن يطابق اسمك الكامل في الأعلى' });
@@ -115,8 +101,6 @@ const joinSchema = z
   });
 
 type FieldErrors = Partial<Record<string, string>>;
-
-const sar = (n: number) => new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 0 }).format(n);
 
 function SectionTitle({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
   return (
@@ -139,11 +123,6 @@ export default function TeacherJoin() {
   const formRef = useRef<HTMLDivElement>(null);
   const videoSectionRef = useRef<HTMLDivElement>(null);
 
-  // Earnings calculator
-  const [calcStudents, setCalcStudents] = useState(60);
-  const [calcPrice, setCalcPrice] = useState(150);
-  const monthlyEarnings = Math.round(calcStudents * calcPrice * (DEFAULT_PERCENTAGE_RATE / 100));
-
   // Form state
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -153,10 +132,6 @@ export default function TeacherJoin() {
   const [specialty, setSpecialty] = useState('');
   const [teachingYears, setTeachingYears] = useState('');
   const [bio, setBio] = useState('');
-  const [payoutType, setPayoutType] = useState<PayoutType>('percentage');
-  const [fixedAmount, setFixedAmount] = useState('');
-  const [wantsCustomOffer, setWantsCustomOffer] = useState(false);
-  const [payoutNotes, setPayoutNotes] = useState('');
   const [signedName, setSignedName] = useState('');
   const [agreed, setAgreed] = useState(false);
 
@@ -164,17 +139,9 @@ export default function TeacherJoin() {
   const [submitting, setSubmitting] = useState(false);
   const [doneEmail, setDoneEmail] = useState<string | null>(null);
 
-  const payoutSummary = useMemo(() => {
-    const fixed = Number(fixedAmount) > 0 ? `${sar(Number(fixedAmount))} ر.س` : '(يُحدَّد)';
-    if (payoutType === 'percentage') return `${DEFAULT_PERCENTAGE_RATE}% من كل اشتراك في دوراته`;
-    if (payoutType === 'fixed_per_course') return `مبلغ ثابت قدره ${fixed} عن كل دورة مكتملة`;
-    return `مبلغ مقدّم قدره ${fixed} عن كل دورة + ${DEFAULT_PERCENTAGE_RATE}% من الاشتراكات`;
-  }, [payoutType, fixedAmount]);
-
   // Completion of each part, for the progress bar above the form.
   const partsDone = [
     fullName.trim().length >= 3 && isValidEmail(normalizeEmail(email)) && /^\d{7,12}$/.test(phone) && password.length >= 8 && specialty.trim().length >= 2 && !!teachingYears,
-    payoutType === 'percentage' || Number(fixedAmount) > 0,
     agreed && signedName.trim().length >= 3,
   ];
 
@@ -185,7 +152,7 @@ export default function TeacherJoin() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = joinSchema.safeParse({
-      fullName, email, phone, password, specialty, teachingYears, bio, payoutType, fixedAmount, signedName, agreed,
+      fullName, email, phone, password, specialty, teachingYears, bio, signedName, agreed,
     });
     if (!parsed.success) {
       const next: FieldErrors = {};
@@ -209,11 +176,6 @@ export default function TeacherJoin() {
       specialty: parsed.data.specialty,
       teachingYears,
       bio,
-      payoutType,
-      percentageRate: payoutType === 'fixed_per_course' ? undefined : DEFAULT_PERCENTAGE_RATE,
-      fixedAmount: payoutType === 'percentage' ? undefined : Number(fixedAmount),
-      wantsCustomOffer,
-      payoutNotes,
       signedName: parsed.data.signedName,
     });
     setSubmitting(false);
@@ -237,7 +199,7 @@ export default function TeacherJoin() {
     <div dir="rtl" className="min-h-screen bg-background text-foreground">
       <Helmet>
         <title>انضم كمعلم - جسوركم</title>
-        <meta name="description" content="علّم على جسوركم واربح حتى 80% من كل اشتراك. سجّل ووقّع عقدك في صفحة واحدة." />
+        <meta name="description" content="انضم لمعلمي جسوركم وحوّل خبرتك الأكاديمية إلى دورات تصل لآلاف الطلاب. سجّل ووقّع عقدك في صفحة واحدة." />
       </Helmet>
       <Navbar />
 
@@ -256,7 +218,7 @@ export default function TeacherJoin() {
               شرحك يستحق أن يصل <span className="text-gradient-gold">لآلاف الطلاب</span>
             </h1>
             <p className="text-lg md:text-xl text-white/80 mt-5 leading-relaxed max-w-xl mx-auto lg:mx-0">
-              انضم لمعلمي جسوركم، وحوّل خبرتك إلى دورات تصل لطلاب الجامعات، واربح حتى {DEFAULT_PERCENTAGE_RATE}% من كل اشتراك.
+              انضم لمعلمي جسوركم، وحوّل خبرتك الأكاديمية إلى دورات مميزة تصل لطلاب الجامعات، بأدوات احترافية ونظام شراكة مرن يظهر لك فور إنشاء حسابك والبدء بأول دورة.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 mt-8 justify-center lg:justify-start">
               <Button size="lg" onClick={() => scrollTo(formRef)} className="bg-gradient-to-r from-accent to-warning text-foreground font-bold text-lg px-8 py-6 shadow-gold hover:scale-[1.02] transition-transform">
@@ -297,33 +259,8 @@ export default function TeacherJoin() {
         </div>
       </section>
 
-      {/* Earnings calculator */}
-      <section className="py-20 bg-muted/40">
-        <div className="container mx-auto px-4 max-w-4xl">
-          <SectionTitle eyebrow="احسبها بنفسك" title="كم ممكن تربح شهرياً؟" />
-          <div className="rounded-3xl border border-border bg-card p-6 md:p-10 grid md:grid-cols-2 gap-10 items-center">
-            <div className="space-y-8">
-              <div>
-                <div className="flex justify-between mb-3"><Label>عدد الطلاب المشتركين شهرياً</Label><span className="font-bold text-secondary">{sar(calcStudents)}</span></div>
-                <Slider value={[calcStudents]} min={5} max={500} step={5} onValueChange={([v]) => setCalcStudents(v)} />
-              </div>
-              <div>
-                <div className="flex justify-between mb-3"><Label>سعر اشتراك الدورة</Label><span className="font-bold text-secondary">{sar(calcPrice)} ر.س</span></div>
-                <Slider value={[calcPrice]} min={50} max={600} step={10} onValueChange={([v]) => setCalcPrice(v)} />
-              </div>
-            </div>
-            <div className="text-center rounded-2xl bg-gradient-to-br from-emerald-950 via-teal-900 to-green-950 p-8">
-              <p className="text-white/70 text-sm">أرباحك التقديرية شهرياً</p>
-              <p className="text-5xl font-extrabold text-gradient-gold mt-3">{sar(monthlyEarnings)}</p>
-              <p className="text-white/80 mt-1">ريال سعودي</p>
-              <p className="text-white/50 text-xs mt-4">بنسبة {DEFAULT_PERCENTAGE_RATE}% من الاشتراكات. رقم تقديري للتوضيح فقط.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* How it works */}
-      <section className="py-20">
+      <section className="py-20 bg-muted/40">
         <div className="container mx-auto px-4">
           <SectionTitle eyebrow="كيف تبدأ؟" title="ثلاث خطوات فقط" />
           <div className="grid md:grid-cols-3 gap-6 max-w-5xl mx-auto">
@@ -364,13 +301,13 @@ export default function TeacherJoin() {
             <form onSubmit={handleSubmit} noValidate className="space-y-6">
               {/* Progress */}
               <div className="sticky top-20 z-20 rounded-xl border border-border bg-card/95 backdrop-blur px-4 py-3 flex items-center gap-3 text-sm">
-                {['معلوماتك', 'أرباحك', 'العقد'].map((label, i) => (
+                {['معلوماتك', 'العقد'].map((label, i) => (
                   <div key={label} className="flex items-center gap-2 flex-1">
                     <span className={cn('w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0', partsDone[i] ? 'bg-secondary text-secondary-foreground' : 'bg-muted text-muted-foreground')}>
                       {partsDone[i] ? <Check className="w-3.5 h-3.5" /> : i + 1}
                     </span>
                     <span className={cn('font-semibold', partsDone[i] ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
-                    {i < 2 && <span className="flex-1 h-px bg-border hidden sm:block" />}
+                    {i < 1 && <span className="flex-1 h-px bg-border hidden sm:block" />}
                   </div>
                 ))}
               </div>
@@ -426,49 +363,9 @@ export default function TeacherJoin() {
                 </div>
               </div>
 
-              {/* 2. Payout */}
+              {/* 2. Contract */}
               <div className="rounded-2xl border border-border bg-card p-6 md:p-8 space-y-5">
-                <h3 className="text-xl font-bold flex items-center gap-2"><Banknote className="w-5 h-5 text-secondary" /> 2. كيف تحب تستلم أرباحك؟</h3>
-                <div className="grid md:grid-cols-3 gap-3" role="radiogroup">
-                  {PAYOUT_OPTIONS.map((o) => {
-                    const active = payoutType === o.id;
-                    return (
-                      <button type="button" role="radio" aria-checked={active} key={o.id} onClick={() => { setPayoutType(o.id); clearError('fixedAmount'); }}
-                        className={cn('relative text-start rounded-xl border-2 p-4 transition-colors', active ? 'border-secondary bg-secondary/5' : 'border-border hover:border-secondary/40')}>
-                        {o.badge && <span className="absolute -top-2.5 end-3 text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent text-accent-foreground">{o.badge}</span>}
-                        <o.icon className={cn('w-6 h-6', active ? 'text-secondary' : 'text-muted-foreground')} />
-                        <p className="font-bold mt-2">{o.title}</p>
-                        <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{o.text}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {payoutType !== 'fixed_per_course' && (
-                  <div className="rounded-xl bg-muted/60 p-4 text-sm flex items-center gap-2">
-                    <Percent className="w-4 h-4 text-secondary shrink-0" /> النسبة المعروضة: <span className="font-bold text-secondary">{DEFAULT_PERCENTAGE_RATE}%</span> من كل اشتراك.
-                  </div>
-                )}
-                {payoutType !== 'percentage' && (
-                  <div id="join-fixedAmount" className="max-w-xs">
-                    <Label htmlFor="fixedAmount">المبلغ الذي تقترحه للدورة (ر.س)</Label>
-                    <Input id="fixedAmount" inputMode="numeric" dir="ltr" value={fixedAmount} onChange={(e) => { setFixedAmount(e.target.value.replace(/\D/g, '')); clearError('fixedAmount'); }} className={cn('mt-1.5 text-start', errors.fixedAmount && 'border-destructive')} placeholder="3000" />
-                    <FieldError message={errors.fixedAmount} />
-                  </div>
-                )}
-
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <Checkbox checked={wantsCustomOffer} onCheckedChange={(v) => setWantsCustomOffer(v === true)} className="mt-0.5" />
-                  <span className="text-sm">أطلب عرضاً مختلفاً <span className="text-muted-foreground">— يراجع فريقنا طلبك ويرسل لك عرضاً تتفاوض عليه من لوحة المعلم، ولا يوقف تسجيلك.</span></span>
-                </label>
-                {wantsCustomOffer && (
-                  <Textarea rows={2} value={payoutNotes} onChange={(e) => setPayoutNotes(e.target.value)} placeholder="اكتب ما تقترحه (اختياري)" maxLength={500} />
-                )}
-              </div>
-
-              {/* 3. Contract */}
-              <div className="rounded-2xl border border-border bg-card p-6 md:p-8 space-y-5">
-                <h3 className="text-xl font-bold flex items-center gap-2"><FileSignature className="w-5 h-5 text-secondary" /> 3. العقد</h3>
+                <h3 className="text-xl font-bold flex items-center gap-2"><FileSignature className="w-5 h-5 text-secondary" /> 2. العقد</h3>
                 <div className="rounded-xl border border-border bg-background max-h-[28rem] overflow-y-auto p-5 md:p-6 text-sm leading-7">
                   <p className="text-center font-extrabold text-base">اتفاقية انضمام معلم — منصة جسوركم</p>
                   <p className="text-center text-xs text-muted-foreground">الإصدار v1.0</p>
@@ -481,7 +378,7 @@ export default function TeacherJoin() {
                     {DEFAULT_TEACHER_POLICIES.map((p) => (
                       <li key={p.id}><b>{p.title}:</b> {p.summary}</li>
                     ))}
-                    <li><b>نموذج الأرباح المطلوب:</b> <span className="text-secondary font-semibold">{payoutSummary}</span>{wantsCustomOffer && '، مع طلب عرض مخصص يُتفق عليه لاحقاً'}. يصبح النموذج نهائياً بعد اعتماده من إدارة المنصة.</li>
+                    <li><b>نموذج الأرباح والمستحقات:</b> تظهر تفاصيل ونماذج الأرباح للمعلم داخل لوحة التحكم فور النقر على «إنشاء دورة»، ليختار النموذج المناسب ويتفق عليه مع الإدارة المالية عبر غرفة المفاوضة.</li>
                   </ol>
                   <p className="mt-4 text-muted-foreground text-xs">يُرسل لك العقد الموقّع بصيغة PDF على بريدك الإلكتروني، ويمكنك تنزيله في أي وقت من لوحة المعلم.</p>
                 </div>

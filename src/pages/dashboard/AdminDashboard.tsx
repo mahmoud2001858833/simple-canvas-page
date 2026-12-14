@@ -34,6 +34,7 @@ const CourseApprovals = lazy(() => import('@/components/dashboard/admin/CourseAp
 const ScreenCaptureAttempts = lazy(() => import('@/components/dashboard/admin/ScreenCaptureAttempts').then(m => ({ default: m.ScreenCaptureAttempts })));
 const UserInsights = lazy(() => import('@/components/dashboard/admin/UserInsights').then(m => ({ default: m.UserInsights })));
 const FinancialDashboard = lazy(() => import('@/components/dashboard/admin/FinancialDashboard').then(m => ({ default: m.FinancialDashboard })));
+const TaxManagement = lazy(() => import('@/components/dashboard/admin/TaxManagement').then(m => ({ default: m.TaxManagement })));
 const InstructorDetailView = lazy(() => import('@/components/dashboard/admin/InstructorDetailView').then(m => ({ default: m.InstructorDetailView })));
 const StudentDetailView = lazy(() => import('@/components/dashboard/admin/StudentDetailView').then(m => ({ default: m.StudentDetailView })));
 const WithdrawalsManagement = lazy(() => import('@/components/dashboard/admin/WithdrawalsManagement').then(m => ({ default: m.WithdrawalsManagement })));
@@ -223,6 +224,12 @@ const AdminDashboard = () => {
         return (
           <Suspense fallback={<LoadingFallback type="payments" />}>
             <FinancialDashboard />
+          </Suspense>
+        );
+      case 'taxes':
+        return (
+          <Suspense fallback={<LoadingFallback type="payments" />}>
+            <TaxManagement />
           </Suspense>
         );
       case 'withdrawals':

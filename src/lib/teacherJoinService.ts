@@ -36,11 +36,11 @@ export interface TeacherJoinForm {
   specialty: string;
   teachingYears: string;
   bio: string;
-  payoutType: PayoutType;
+  payoutType?: PayoutType;
   percentageRate?: number;
   fixedAmount?: number;
-  wantsCustomOffer: boolean;
-  payoutNotes: string;
+  wantsCustomOffer?: boolean;
+  payoutNotes?: string;
   signedName: string;
 }
 
@@ -48,13 +48,13 @@ interface TeacherJoinMetadata {
   specialty: string;
   teaching_years: string;
   bio: string;
-  payout: {
+  payout?: {
     type: PayoutType;
     percentage_rate: number | null;
     fixed_amount: number | null;
     wants_custom_offer: boolean;
     notes: string;
-  };
+  } | null;
   contract: {
     policy_version: string;
     signed_name: string;
@@ -91,13 +91,16 @@ export async function submitTeacherJoin(form: TeacherJoinForm): Promise<TeacherJ
     specialty: form.specialty.trim(),
     teaching_years: form.teachingYears,
     bio: form.bio.trim(),
-    payout: {
-      type: form.payoutType,
-      percentage_rate: form.payoutType === 'fixed_per_course' ? null : form.percentageRate ?? DEFAULT_PERCENTAGE_RATE,
-      fixed_amount: form.payoutType === 'percentage' ? null : form.fixedAmount ?? null,
-      wants_custom_offer: form.wantsCustomOffer,
-      notes: form.payoutNotes.trim(),
-    },
+    payout: form.payoutType
+      ? {
+          type: form.payoutType,
+          percentage_rate:
+            form.payoutType === 'fixed_per_course' ? null : form.percentageRate ?? DEFAULT_PERCENTAGE_RATE,
+          fixed_amount: form.payoutType === 'percentage' ? null : form.fixedAmount ?? null,
+          wants_custom_offer: Boolean(form.wantsCustomOffer),
+          notes: (form.payoutNotes || '').trim(),
+        }
+      : null,
     contract: {
       policy_version: TEACHER_JOIN_POLICY_VERSION,
       signed_name: form.signedName.trim(),
@@ -178,7 +181,7 @@ async function finalizeJoinPage(user: User): Promise<boolean> {
       specialty: join.specialty,
       teaching_years: join.teaching_years,
       bio: join.bio,
-      payout_preference: join.payout,
+      payout_preference: join.payout || undefined,
       signed_name: join.contract.signed_name,
       submitted_at: join.contract.accepted_at,
     },
@@ -193,19 +196,21 @@ async function finalizeJoinPage(user: User): Promise<boolean> {
     });
   }
 
-  const notes = [
-    join.payout.wants_custom_offer ? 'المعلم يطلب عرضاً مخصصاً (من صفحة الانضمام).' : '',
-    join.payout.notes,
-  ]
-    .filter(Boolean)
-    .join(' — ');
-  await requestPayoutModel({
-    teacherId: user.id,
-    requestedType: join.payout.type,
-    percentageRate: join.payout.percentage_rate ?? undefined,
-    fixedAmount: join.payout.fixed_amount ?? undefined,
-    notes,
-  });
+  if (join.payout) {
+    const notes = [
+      join.payout.wants_custom_offer ? 'المعلم يطلب عرضاً مخصصاً (من صفحة الانضمام).' : '',
+      join.payout.notes,
+    ]
+      .filter(Boolean)
+      .join(' — ');
+    await requestPayoutModel({
+      teacherId: user.id,
+      requestedType: join.payout.type,
+      percentageRate: join.payout.percentage_rate ?? undefined,
+      fixedAmount: join.payout.fixed_amount ?? undefined,
+      notes,
+    });
+  }
 
   await sendLifecycleEmail({ type: 'teacher_welcome', toEmail: email, toName: fullName }).catch(() => {});
   await supabase.auth.updateUser({

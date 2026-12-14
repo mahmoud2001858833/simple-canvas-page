@@ -21,6 +21,7 @@ import {
 import { toast } from 'sonner';
 import { RotateCcw, Wallet, CheckCircle, Users } from 'lucide-react';
 import { format } from 'date-fns';
+import { usePlatformTaxes, calculateTaxBreakdown } from '@/lib/taxService';
 
 interface RefundRow {
   id: string;
@@ -48,6 +49,7 @@ export const StudentRefunds = () => {
   const [receiptUrl, setReceiptUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const { taxes, totalActiveTaxRate } = usePlatformTaxes();
 
   const { data: refunds, isLoading } = useQuery({
     queryKey: ['student-refunds'],
@@ -91,6 +93,8 @@ export const StudentRefunds = () => {
   const paid = (refunds || []).filter(r => r.status === 'paid');
   const totalDue = pending.reduce((s, r) => s + Number(r.amount || 0), 0);
   const totalPaid = paid.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const dueTax = calculateTaxBreakdown(totalDue, taxes);
+  const paidTax = calculateTaxBreakdown(totalPaid, taxes);
 
   const openPay = (row: RefundRow) => {
     setSelected(row);
@@ -139,8 +143,20 @@ export const StudentRefunds = () => {
   if (isLoading) return <ListSkeleton rows={5} />;
 
   const cards = [
-    { title: ar ? 'مستحقات لم تُحوَّل' : 'Pending refunds', value: totalDue, icon: Wallet, gradient: 'from-orange-500 to-orange-600' },
-    { title: ar ? 'تم تحويلها' : 'Transferred', value: totalPaid, icon: CheckCircle, gradient: 'from-green-500 to-green-600' },
+    {
+      title: ar ? 'مستحقات لم تُحوَّل (قبل الضريبة)' : 'Pending refunds',
+      value: totalDue,
+      sub: totalActiveTaxRate > 0 ? (ar ? `بعد الضريبة (${totalActiveTaxRate}%): ${dueTax.netAfterTax.toLocaleString()} ر.س` : `After tax: ${dueTax.netAfterTax.toLocaleString()} SAR`) : undefined,
+      icon: Wallet,
+      gradient: 'from-orange-500 to-orange-600',
+    },
+    {
+      title: ar ? 'تم تحويلها (قبل الضريبة)' : 'Transferred',
+      value: totalPaid,
+      sub: totalActiveTaxRate > 0 ? (ar ? `بعد الضريبة (${totalActiveTaxRate}%): ${paidTax.netAfterTax.toLocaleString()} ر.س` : `After tax: ${paidTax.netAfterTax.toLocaleString()} SAR`) : undefined,
+      icon: CheckCircle,
+      gradient: 'from-green-500 to-green-600',
+    },
   ];
 
   return (
@@ -166,6 +182,7 @@ export const StudentRefunds = () => {
               </div>
               <p className="text-sm text-muted-foreground">{c.title}</p>
               <p className="text-xl font-bold">{c.value.toLocaleString()} ر.س</p>
+              {c.sub && <p className="text-[11px] text-muted-foreground mt-1">{c.sub}</p>}
             </CardContent>
           </Card>
         ))}

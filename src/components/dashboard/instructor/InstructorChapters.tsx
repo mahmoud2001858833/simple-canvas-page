@@ -9,18 +9,20 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { 
-  ArrowLeft, Plus, Edit, Trash2, GripVertical, FolderOpen, BookOpen, Video 
+  ArrowLeft, Plus, Edit, Trash2, GripVertical, FolderOpen, BookOpen, Video, ClipboardList 
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { InstructorLessons } from './InstructorLessons';
+import { QuestionCourseSectionManager } from '@/components/dashboard/QuestionCourseSectionManager';
 
 interface InstructorChaptersProps {
   courseId: string;
   courseTitle: string;
+  isQuestionsCourse?: boolean;
   onBack: () => void;
 }
 
-export const InstructorChapters = ({ courseId, courseTitle, onBack }: InstructorChaptersProps) => {
+export const InstructorChapters = ({ courseId, courseTitle, isQuestionsCourse: isQuestionsProp, onBack }: InstructorChaptersProps) => {
   const { dir, language } = useLanguage();
   const isRTL = language === 'ar';
   const queryClient = useQueryClient();
@@ -30,38 +32,49 @@ export const InstructorChapters = ({ courseId, courseTitle, onBack }: Instructor
   const [titleAr, setTitleAr] = useState('');
   const [selectedChapter, setSelectedChapter] = useState<{ id: string; title: string } | null>(null);
 
+  // Auto-detect course category if prop not explicitly passed
+  const { data: courseMeta } = useQuery({
+    queryKey: ['course-category-meta', courseId],
+    enabled: isQuestionsProp === undefined,
+    queryFn: async () => {
+      const { data } = await supabase.from('courses').select('category').eq('id', courseId).maybeSingle();
+      return data;
+    },
+  });
+  const isQuestionsCourse = isQuestionsProp ?? ((courseMeta as any)?.category === 'questions');
+
   const t = isRTL ? {
     back: 'رجوع للدورات',
-    chaptersFor: 'فصول:',
-    newChapter: 'فصل جديد',
-    editChapter: 'تعديل الفصل',
+    chaptersFor: isQuestionsCourse ? 'أقسام دورة الأسئلة:' : 'فصول:',
+    newChapter: isQuestionsCourse ? 'إضافة قسم جديد' : 'فصل جديد',
+    editChapter: isQuestionsCourse ? 'تعديل القسم' : 'تعديل الفصل',
     titleEn: 'العنوان (إنجليزي)',
     titleAr: 'العنوان (عربي)',
     save: 'حفظ',
     cancel: 'إلغاء',
-    noChapters: 'لا توجد فصول بعد',
-    chapterCreated: 'تم إنشاء الفصل',
-    chapterUpdated: 'تم تحديث الفصل',
-    chapterDeleted: 'تم حذف الفصل',
-    lessons: 'درس',
-    manageLessons: 'إدارة الدروس',
-    createFirst: 'أنشئ فصلاً لتنظيم دروس الدورة',
+    noChapters: isQuestionsCourse ? 'لا توجد أقسام بعد' : 'لا توجد فصول بعد',
+    chapterCreated: isQuestionsCourse ? 'تم إنشاء القسم' : 'تم إنشاء الفصل',
+    chapterUpdated: isQuestionsCourse ? 'تم تحديث القسم' : 'تم تحديث الفصل',
+    chapterDeleted: isQuestionsCourse ? 'تم حذف القسم' : 'تم حذف الفصل',
+    lessons: isQuestionsCourse ? 'امتحان إلكتروني' : 'درس',
+    manageLessons: isQuestionsCourse ? 'إدارة الامتحانات' : 'إدارة الدروس',
+    createFirst: isQuestionsCourse ? 'أنشئ قسماً ثم أضف بداخله امتحانات إلكترونية (يدوياً أو من ملف إكسل)' : 'أنشئ فصلاً لتنظيم دروس الدورة',
   } : {
     back: 'Back to Courses',
-    chaptersFor: 'Chapters for:',
-    newChapter: 'New Chapter',
-    editChapter: 'Edit Chapter',
+    chaptersFor: isQuestionsCourse ? 'Question Bank Sections:' : 'Chapters for:',
+    newChapter: isQuestionsCourse ? 'Add Section' : 'New Chapter',
+    editChapter: isQuestionsCourse ? 'Edit Section' : 'Edit Chapter',
     titleEn: 'Title (English)',
     titleAr: 'Title (Arabic)',
     save: 'Save',
     cancel: 'Cancel',
-    noChapters: 'No chapters yet',
-    chapterCreated: 'Chapter created',
-    chapterUpdated: 'Chapter updated',
-    chapterDeleted: 'Chapter deleted',
-    lessons: 'lessons',
-    manageLessons: 'Manage Lessons',
-    createFirst: 'Create a chapter to organize your course lessons',
+    noChapters: isQuestionsCourse ? 'No sections yet' : 'No chapters yet',
+    chapterCreated: isQuestionsCourse ? 'Section created' : 'Chapter created',
+    chapterUpdated: isQuestionsCourse ? 'Section updated' : 'Chapter updated',
+    chapterDeleted: isQuestionsCourse ? 'Section deleted' : 'Chapter deleted',
+    lessons: isQuestionsCourse ? 'exams' : 'lessons',
+    manageLessons: isQuestionsCourse ? 'Manage Exams' : 'Manage Lessons',
+    createFirst: isQuestionsCourse ? 'Create a section, then add electronic exams (manually or from Excel)' : 'Create a chapter to organize your course lessons',
   };
 
   const { data: chapters = [], isLoading } = useQuery({
@@ -99,16 +112,34 @@ export const InstructorChapters = ({ courseId, courseTitle, onBack }: Instructor
     },
   });
 
-  const lessonCounts = lessonCountsData.counts;
-  const unassignedCount = lessonCountsData.unassignedCount;
+  const { data: examCounts = {} } = useQuery({
+    queryKey: ['chapter-exam-counts', courseId],
+    enabled: isQuestionsCourse,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('quizzes' as any)
+        .select('chapter_id')
+        .eq('course_id', courseId)
+        .eq('quiz_type', 'interactive');
+      if (error) throw error;
+      const counts: Record<string, number> = {};
+      ((data as any[]) || []).forEach((q) => {
+        if (q.chapter_id) counts[q.chapter_id] = (counts[q.chapter_id] || 0) + 1;
+      });
+      return counts;
+    },
+  });
+
+  const lessonCounts = isQuestionsCourse ? examCounts : lessonCountsData.counts;
+  const unassignedCount = isQuestionsCourse ? 0 : lessonCountsData.unassignedCount;
 
   const createMutation = useMutation({
     mutationFn: async () => {
       const maxOrder = chapters.length ? Math.max(...chapters.map(c => c.sort_order)) : 0;
       const { data, error } = await supabase.from('chapters').insert({
         course_id: courseId,
-        title,
-        title_ar: titleAr,
+        title: title.trim() || titleAr.trim(),
+        title_ar: titleAr.trim() || title.trim(),
         sort_order: maxOrder + 1,
       }).select().single();
       if (error) throw error;
@@ -174,8 +205,20 @@ export const InstructorChapters = ({ courseId, courseTitle, onBack }: Instructor
     }
   };
 
-  // If a chapter is selected, show lessons for that chapter
+  // If a chapter/section is selected, show electronic exams (for questions course) or lessons (for normal course)
   if (selectedChapter) {
+    if (isQuestionsCourse) {
+      return (
+        <QuestionCourseSectionManager
+          courseId={courseId}
+          courseTitle={courseTitle}
+          chapterId={selectedChapter.id}
+          chapterTitle={selectedChapter.title}
+          canDelete={true}
+          onBack={() => setSelectedChapter(null)}
+        />
+      );
+    }
     return (
       <InstructorLessons
         courseId={courseId}
@@ -244,7 +287,7 @@ export const InstructorChapters = ({ courseId, courseTitle, onBack }: Instructor
                     <h3 className="font-semibold truncate">{chapterTitle}</h3>
                     <div className="flex items-center gap-2 mt-1">
                       <Badge variant="outline" className="text-xs">
-                        <BookOpen className="w-3 h-3 me-1" />
+                        {isQuestionsCourse ? <ClipboardList className="w-3 h-3 me-1" /> : <BookOpen className="w-3 h-3 me-1" />}
                         {count} {t.lessons}
                       </Badge>
                     </div>

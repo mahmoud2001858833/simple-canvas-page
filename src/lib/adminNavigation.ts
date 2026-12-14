@@ -54,6 +54,7 @@ export type AdminTabId =
   | 'payment-methods'
   | 'monthly-installments'
   | 'financial-dashboard'
+  | 'taxes'
   | 'accounting'
   | 'withdrawals'
   | 'coupons'
@@ -397,6 +398,15 @@ export const ADMIN_TOOLS: AdminToolDef[] = [
     description: { ar: 'ملخص الأرباح، الإيرادات، المصاريف التشغيلية وصافي الربح.', en: 'Executive overview of revenue, expenses, and net profit margins.' },
     icon: Wallet,
     keywords: ['مصاريف', 'إيرادات', 'ربح', 'مالية', 'financial', 'expenses', 'revenue'],
+  },
+  {
+    id: 'taxes',
+    department: 'finance',
+    label: { ar: 'الضريبة وإدارة الضرائب', en: 'Taxes Management' },
+    description: { ar: 'إضافة وتعديل الضرائب (الاسم والنسبة) لتطبيقها تلقائياً على دفتر الحسابات والأرباح وغرفة المفاوضة.', en: 'Configure platform taxes (name & rate) applied across ledger, earnings & negotiations.' },
+    icon: Percent,
+    keywords: ['ضريبة', 'ضرائب', 'قيمة مضافة', 'نسبة الضريبة', 'tax', 'taxes', 'vat'],
+    dailyEssential: true,
   },
   {
     id: 'accounting',

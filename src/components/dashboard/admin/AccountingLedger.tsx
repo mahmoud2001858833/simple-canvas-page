@@ -23,6 +23,8 @@ import {
 import { format, subMonths, startOfMonth, endOfMonth, startOfWeek, subDays, isWithinInterval } from 'date-fns';
 import { ar as arLocale } from 'date-fns/locale';
 import { toast } from 'sonner';
+import { usePlatformTaxes, calculateTaxBreakdown } from '@/lib/taxService';
+import { TaxManagement } from '@/components/dashboard/admin/TaxManagement';
 
 const COLORS = ['hsl(var(--primary))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))', 'hsl(var(--chart-4))', 'hsl(var(--chart-5))', '#EF4444'];
 
@@ -33,12 +35,13 @@ export const AccountingLedger = () => {
   const [dateTo, setDateTo] = useState('');
   const [search, setSearch] = useState('');
   const [transactionFilter, setTransactionFilter] = useState<'all' | 'regular' | 'bundle'>('all');
+  const { taxes, activeTaxes, totalActiveTaxRate } = usePlatformTaxes();
 
   const { data, isLoading } = useQuery({
     queryKey: ['accounting-ledger', dateFrom, dateTo],
     queryFn: async () => {
       // Fetch all data in parallel
-      const [paymentsRes, earningsRes, coursesRes, profilesRes, withdrawalsRes, couponsRes, couponUsageRes, enrollmentsRes] = await Promise.all([
+      const [paymentsRes, earningsRes, coursesRes, profilesRes, withdrawalsRes, couponsRes, couponUsageRes, enrollmentsRes, refundsRes] = await Promise.all([
         supabase.from('payments').select('*').order('created_at', { ascending: false }),
         supabase.from('instructor_earnings').select('*'),
         supabase.from('courses').select('id, title, title_ar, instructor_id, instructor_commission, price, original_price'),
@@ -47,6 +50,7 @@ export const AccountingLedger = () => {
         supabase.from('coupons').select('*'),
         supabase.from('coupon_usage').select('*'),
         supabase.from('enrollments').select('id, course_id, user_id, enrolled_at'),
+        supabase.from('student_refunds').select('*').order('created_at', { ascending: false }),
       ]);
 
       return {
@@ -58,6 +62,7 @@ export const AccountingLedger = () => {
         coupons: couponsRes.data || [],
         couponUsage: couponUsageRes.data || [],
         enrollments: enrollmentsRes.data || [],
+        studentRefunds: refundsRes.data || [],
       };
     },
   });
@@ -65,7 +70,7 @@ export const AccountingLedger = () => {
   const computed = useMemo(() => {
     if (!data) return null;
 
-    const { payments, earnings, courses, profiles, withdrawals, coupons, couponUsage, enrollments } = data;
+    const { payments, earnings, courses, profiles, withdrawals, coupons, couponUsage, enrollments, studentRefunds } = data;
 
     const getProfile = (id: string) => profiles.find(p => p.id === id);
     const getCourse = (id: string) => courses.find(c => c.id === id);
@@ -107,6 +112,41 @@ export const AccountingLedger = () => {
     // === PLATFORM NET ===
     const platformNet = totalMoneyIn - totalInstructorEarnings;
 
+    // === STUDENT REFUNDS / DUES ("قديه بدهم الطلاب") ===
+    const filteredStudentRefunds = (studentRefunds || []).filter((r: any) => filterByDate(r.created_at));
+    const pendingStudentRefundsList = filteredStudentRefunds.filter((r: any) => r.status === 'pending');
+    const paidStudentRefundsList = filteredStudentRefunds.filter((r: any) => r.status === 'paid');
+    const studentRefundsPendingTotal = pendingStudentRefundsList.reduce((s: number, r: any) => s + Number(r.amount || 0), 0);
+    const studentRefundsPaidTotal = paidStudentRefundsList.reduce((s: number, r: any) => s + Number(r.amount || 0), 0);
+    const studentRefundsDetailed = filteredStudentRefunds.map((r: any) => {
+      const student = getProfile(r.user_id);
+      const course = r.course_id ? getCourse(r.course_id) : null;
+      const amt = Number(r.amount || 0);
+      const taxInfo = calculateTaxBreakdown(amt, taxes);
+      return {
+        id: r.id,
+        date: r.created_at,
+        studentName: student?.full_name || student?.email || '-',
+        studentEmail: student?.email || '',
+        courseTitle: course ? (isRTL ? course.title_ar : course.title) : '-',
+        amount: amt,
+        taxAmount: taxInfo.totalTaxAmount,
+        netAfterTax: taxInfo.netAfterTax,
+        status: r.status,
+        reason: r.reason || '',
+        paidAt: r.paid_at,
+      };
+    });
+
+    // === TAX BREAKDOWNS (Before Tax / Deducted Tax / After Tax) ===
+    const totalInTax = calculateTaxBreakdown(totalMoneyIn, taxes);
+    const instructorTax = calculateTaxBreakdown(totalInstructorEarnings, taxes);
+    const instructorPaidTax = calculateTaxBreakdown(paidToInstructors, taxes);
+    const instructorPendingTax = calculateTaxBreakdown(pendingForInstructors, taxes);
+    const platformTax = calculateTaxBreakdown(platformNet, taxes);
+    const studentPendingTax = calculateTaxBreakdown(studentRefundsPendingTotal, taxes);
+    const studentPaidTax = calculateTaxBreakdown(studentRefundsPaidTotal, taxes);
+
     // === COUPON IMPACT ===
     const totalCouponDiscounts = couponUsage.reduce((s, u) => s + Number(u.discount_amount), 0);
     const activeCoupons = coupons.filter(c => c.is_active).length;
@@ -127,6 +167,9 @@ export const AccountingLedger = () => {
       const instructorShare = courseEarnings.reduce((s, e) => s + Number(e.amount), 0);
       const platformShare = grossRevenue - instructorShare;
       const commission = course.instructor_commission || 30;
+      const revTax = calculateTaxBreakdown(grossRevenue, taxes);
+      const instTax = calculateTaxBreakdown(instructorShare, taxes);
+      const platTax = calculateTaxBreakdown(platformShare, taxes);
 
       return {
         id: course.id,
@@ -137,11 +180,15 @@ export const AccountingLedger = () => {
         enrollmentsCount: courseEnrollments.length,
         listPrice: course.price || 0,
         grossRevenue,
+        taxAmount: revTax.totalTaxAmount,
+        netAfterTax: revTax.netAfterTax,
         discountsGiven,
         netRevenue: grossRevenue,
         commission,
         instructorShare,
+        instructorAfterTax: instTax.netAfterTax,
         platformShare,
+        platformAfterTax: platTax.netAfterTax,
         paidToInstructor: courseEarnings.filter(e => e.status === 'paid').reduce((s, e) => s + Number(e.amount), 0),
         pendingForInstructor: courseEarnings.filter(e => e.status === 'pending').reduce((s, e) => s + Number(e.amount), 0),
       };
@@ -161,6 +208,8 @@ export const AccountingLedger = () => {
       const totalWithdrawnByInst = instWithdrawals.filter(w => w.status === 'paid' || w.status === 'approved').reduce((s, w) => s + Number(w.amount), 0);
       const pendingWithdrawalByInst = instWithdrawals.filter(w => w.status === 'pending').reduce((s, w) => s + Number(w.amount), 0);
       const balance = totalPaid - totalWithdrawnByInst;
+      const earnedTax = calculateTaxBreakdown(totalEarned, taxes);
+      const pendingTax = calculateTaxBreakdown(totalPending, taxes);
 
       return {
         id,
@@ -168,8 +217,11 @@ export const AccountingLedger = () => {
         email: instructor?.email || '',
         coursesCount: instCourses.length,
         totalEarned,
+        earnedTaxAmount: earnedTax.totalTaxAmount,
+        earnedAfterTax: earnedTax.netAfterTax,
         totalPaid,
         totalPending,
+        pendingAfterTax: pendingTax.netAfterTax,
         totalWithdrawn: totalWithdrawnByInst,
         pendingWithdrawal: pendingWithdrawalByInst,
         balance,
@@ -231,6 +283,11 @@ export const AccountingLedger = () => {
         ? (plan?.total_months ? `قسط 1/${plan.total_months}` : (isRTL ? 'تقسيط شهري' : 'Installment'))
         : (isBundle ? (isRTL ? 'دفع كلي' : 'Full') : null);
 
+      const amountNum = Number(p.amount);
+      const txTax = p.status === 'paid' ? calculateTaxBreakdown(amountNum, taxes) : null;
+      const instTax = p.status === 'paid' ? calculateTaxBreakdown(instructorAmount, taxes) : null;
+      const platTax = p.status === 'paid' ? calculateTaxBreakdown(platformAmount, taxes) : null;
+
       return {
         id: p.id,
         date: p.created_at,
@@ -238,11 +295,15 @@ export const AccountingLedger = () => {
         student: student?.full_name || student?.email || '-',
         course: course ? (isRTL ? course.title_ar : course.title) : '-',
         instructor: instructor?.full_name || '-',
-        amount: Number(p.amount),
+        amount: amountNum,
+        taxAmount: txTax?.totalTaxAmount || 0,
+        netAfterTax: txTax ? txTax.netAfterTax : amountNum,
         method: p.payment_method,
         status: p.status,
         instructorAmount,
+        instructorAfterTax: instTax?.netAfterTax || 0,
         platformAmount,
+        platformAfterTax: platTax?.netAfterTax || 0,
         commission: course?.instructor_commission || 30,
         couponDiscount: couponUsed ? Number(couponUsed.discount_amount) : 0,
         transactionId: p.transaction_id,
@@ -273,8 +334,13 @@ export const AccountingLedger = () => {
     // === MONEY FLOW SUMMARY ===
     const moneyFlow = {
       totalIn: totalMoneyIn,
+      totalInTax,
       toInstructors: totalInstructorEarnings,
+      instructorTax,
+      instructorPaidTax,
+      instructorPendingTax,
       toPlatform: platformNet,
+      platformTax,
       refunded: refundedTotal,
       pendingIn: pendingMoneyIn,
       withdrawn: totalWithdrawn,
@@ -283,12 +349,18 @@ export const AccountingLedger = () => {
       activeCoupons,
       paidToInstructors,
       pendingForInstructors,
+      studentRefundsPendingTotal,
+      studentRefundsPaidTotal,
+      studentPendingTax,
+      studentPaidTax,
+      studentRefundsPendingCount: pendingStudentRefundsList.length,
     };
 
     return {
       moneyFlow,
       courseBreakdown,
       instructorBreakdown,
+      studentRefundsDetailed,
       methodBreakdown,
       dailyRevenue,
       ledger: filteredLedger,
@@ -299,9 +371,10 @@ export const AccountingLedger = () => {
         avgOrderValue: paidPayments.length > 0 ? totalMoneyIn / paidPayments.length : 0,
       },
     };
-  }, [data, dateFrom, dateTo, search, transactionFilter, isRTL]);
+  }, [data, dateFrom, dateTo, search, transactionFilter, isRTL, taxes]);
 
-  const fmt = (n: number) => new Intl.NumberFormat('ar-SA', { style: 'currency', currency: 'SAR', minimumFractionDigits: 0 }).format(n);
+  const fmt = (n: number) =>
+    new Intl.NumberFormat('ar-SA', { style: 'currency', currency: 'SAR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n);
   const fmtDate = (d: string | null) => d ? format(new Date(d), 'dd/MM/yyyy HH:mm', { locale: isRTL ? arLocale : undefined }) : '-';
 
   const methodLabel = (m: string) => {
@@ -325,17 +398,27 @@ export const AccountingLedger = () => {
   const exportCSV = () => {
     if (!computed) return;
     const rows = [
-      ['التاريخ', 'الطالب', 'الدورة', 'المعلم', 'المبلغ', 'طريقة الدفع', 'الحالة', 'حصة المعلم', 'حصة المنصة', 'خصم كوبون', 'رقم العملية'],
+      ['التاريخ', 'الطالب', 'الدورة', 'المعلم', 'المبلغ قبل الضريبة', `الضريبة (${totalActiveTaxRate}%)`, 'الصافي بعد الضريبة', 'طريقة الدفع', 'الحالة', 'حصة المعلم قبل الضريبة', 'حصة المعلم بعد الضريبة', 'حصة المنصة قبل الضريبة', 'حصة المنصة بعد الضريبة', 'خصم كوبون', 'رقم العملية'],
       ...computed.ledger.map(l => [
         fmtDate(l.date), l.student, l.course, l.instructor,
-        l.amount, methodLabel(l.method), l.status,
-        l.instructorAmount, l.platformAmount, l.couponDiscount, l.transactionId || ''
+        l.amount, l.taxAmount, l.netAfterTax, methodLabel(l.method), l.status,
+        l.instructorAmount, l.instructorAfterTax, l.platformAmount, l.platformAfterTax, l.couponDiscount, l.transactionId || ''
       ]),
       [],
-      ['--- ملخص ---'],
-      ['إجمالي الإيرادات', computed.moneyFlow.totalIn],
-      ['حصة المعلمين', computed.moneyFlow.toInstructors],
-      ['صافي المنصة', computed.moneyFlow.toPlatform],
+      ['--- ملخص قبل وبعد الضريبة ---'],
+      ['إجمالي نسبة الضرائب المفعلة', `${totalActiveTaxRate}%`],
+      ...computed.moneyFlow.totalInTax.appliedTaxes.map(t => [`ضريبة: ${t.name} (${t.rate}%)`, t.amount]),
+      ['إجمالي الإيرادات قبل الضريبة', computed.moneyFlow.totalIn],
+      ['إجمالي الضريبة المخصومة', computed.moneyFlow.totalInTax.totalTaxAmount],
+      ['إجمالي الإيرادات بعد الضريبة', computed.moneyFlow.totalInTax.netAfterTax],
+      ['حصة المعلمين قبل الضريبة', computed.moneyFlow.toInstructors],
+      ['حصة المعلمين بعد الضريبة', computed.moneyFlow.instructorTax.netAfterTax],
+      ['المتبقي للمعلمين قبل الضريبة', computed.moneyFlow.pendingForInstructors],
+      ['المتبقي للمعلمين بعد الضريبة', computed.moneyFlow.instructorPendingTax.netAfterTax],
+      ['صافي المنصة قبل الضريبة', computed.moneyFlow.toPlatform],
+      ['صافي المنصة بعد الضريبة', computed.moneyFlow.platformTax.netAfterTax],
+      ['مستحقات الطلاب المعلقة قبل الضريبة', computed.moneyFlow.studentRefundsPendingTotal],
+      ['مستحقات الطلاب المعلقة بعد الضريبة', computed.moneyFlow.studentPendingTax.netAfterTax],
       ['المبالغ المستردة', computed.moneyFlow.refunded],
       ['المبالغ المسحوبة', computed.moneyFlow.withdrawn],
       ['خصومات الكوبونات', computed.moneyFlow.couponDiscounts],
@@ -361,7 +444,7 @@ export const AccountingLedger = () => {
   }
 
   if (!computed) return null;
-  const { moneyFlow, courseBreakdown, instructorBreakdown, methodBreakdown, dailyRevenue, ledger, stats } = computed;
+  const { moneyFlow, courseBreakdown, instructorBreakdown, studentRefundsDetailed, methodBreakdown, dailyRevenue, ledger, stats } = computed;
 
   const pieData = Object.entries(methodBreakdown).map(([method, { amount }]) => ({
     name: methodLabel(method),
@@ -406,6 +489,86 @@ export const AccountingLedger = () => {
                 {isRTL ? 'إزالة الفلتر' : 'Clear'}
               </Button>
             )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* === ACTIVE TAXES & BEFORE/AFTER TAX EXECUTIVE SUMMARY === */}
+      <Card className="border-amber-500/40 bg-gradient-to-br from-amber-500/10 via-background to-rose-500/5">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                <Receipt className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base">
+                  {isRTL ? 'ملخص الضرائب المطبّقة على دفتر الحسابات (قبل وبعد الضريبة المخصومة)' : 'Active Platform Taxes Breakdown (Before & After Tax)'}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  {activeTaxes.length > 0
+                    ? activeTaxes.map((t) => `${t.name} (${t.rate}%)`).join(' + ')
+                    : isRTL
+                      ? 'لا توجد ضرائب مفعّلة حالياً (0%). أضف ضريبة من تبويب "الضريبة" لتطبيقها فوراً.'
+                      : 'No active taxes configured (0%). Add taxes from the Taxes tab.'}
+                </p>
+              </div>
+            </div>
+            <Badge className="bg-amber-500 text-white font-bold text-xs px-3 py-1">
+              {isRTL ? `إجمالي الضريبة: ${totalActiveTaxRate}%` : `Total Tax: ${totalActiveTaxRate}%`}
+            </Badge>
+          </div>
+
+          {moneyFlow.totalInTax.appliedTaxes.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {moneyFlow.totalInTax.appliedTaxes.map((t) => (
+                <div
+                  key={t.id}
+                  className="px-3 py-1.5 rounded-xl bg-background border border-rose-200 dark:border-rose-900/50 text-xs flex items-center gap-2"
+                >
+                  <span className="font-bold">{t.name}</span>
+                  <Badge variant="outline" className="text-[11px]">{t.rate}%</Badge>
+                  <span className="font-mono font-bold text-rose-600">-{fmt(t.amount)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            <div className="p-3.5 rounded-xl bg-background border space-y-1">
+              <p className="font-bold text-muted-foreground">{isRTL ? 'إيرادات الدورات' : 'Course Revenue'}</p>
+              <div className="flex justify-between"><span>{isRTL ? 'قبل الضريبة:' : 'Before:'}</span><span className="font-bold">{fmt(moneyFlow.totalIn)}</span></div>
+              <div className="flex justify-between text-rose-600"><span>{isRTL ? 'الضريبة:' : 'Tax:'}</span><span className="font-bold">-{fmt(moneyFlow.totalInTax.totalTaxAmount)}</span></div>
+              <div className="flex justify-between font-black text-emerald-600 border-t pt-1"><span>{isRTL ? 'بعد الضريبة:' : 'After:'}</span><span>{fmt(moneyFlow.totalInTax.netAfterTax)}</span></div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-background border space-y-1">
+              <p className="font-bold text-muted-foreground">{isRTL ? 'أرباح المنصة' : 'Platform Profit'}</p>
+              <div className="flex justify-between"><span>{isRTL ? 'قبل الضريبة:' : 'Before:'}</span><span className="font-bold">{fmt(moneyFlow.toPlatform)}</span></div>
+              <div className="flex justify-between text-rose-600"><span>{isRTL ? 'الضريبة:' : 'Tax:'}</span><span className="font-bold">-{fmt(moneyFlow.platformTax.totalTaxAmount)}</span></div>
+              <div className="flex justify-between font-black text-primary border-t pt-1"><span>{isRTL ? 'بعد الضريبة:' : 'After:'}</span><span>{fmt(moneyFlow.platformTax.netAfterTax)}</span></div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-background border space-y-1">
+              <p className="font-bold text-muted-foreground">{isRTL ? 'إجمالي أرباح المعلمين' : 'Total Instructor Earnings'}</p>
+              <div className="flex justify-between"><span>{isRTL ? 'قبل الضريبة:' : 'Before:'}</span><span className="font-bold">{fmt(moneyFlow.toInstructors)}</span></div>
+              <div className="flex justify-between text-rose-600"><span>{isRTL ? 'الضريبة:' : 'Tax:'}</span><span className="font-bold">-{fmt(moneyFlow.instructorTax.totalTaxAmount)}</span></div>
+              <div className="flex justify-between font-black text-amber-600 border-t pt-1"><span>{isRTL ? 'بعد الضريبة:' : 'After:'}</span><span>{fmt(moneyFlow.instructorTax.netAfterTax)}</span></div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-background border border-amber-300/60 space-y-1">
+              <p className="font-bold text-amber-700 dark:text-amber-400">{isRTL ? 'المتبقي للمعلمين (مستحقات)' : 'Owed to Instructors'}</p>
+              <div className="flex justify-between"><span>{isRTL ? 'قبل الضريبة:' : 'Before:'}</span><span className="font-bold">{fmt(moneyFlow.pendingForInstructors)}</span></div>
+              <div className="flex justify-between text-rose-600"><span>{isRTL ? 'الضريبة:' : 'Tax:'}</span><span className="font-bold">-{fmt(moneyFlow.instructorPendingTax.totalTaxAmount)}</span></div>
+              <div className="flex justify-between font-black text-amber-700 border-t pt-1"><span>{isRTL ? 'بعد الضريبة:' : 'After:'}</span><span>{fmt(moneyFlow.instructorPendingTax.netAfterTax)}</span></div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-background border border-rose-300/60 space-y-1">
+              <p className="font-bold text-rose-700 dark:text-rose-400">{isRTL ? `مستحقات الطلاب (${moneyFlow.studentRefundsPendingCount})` : `Owed to Students (${moneyFlow.studentRefundsPendingCount})`}</p>
+              <div className="flex justify-between"><span>{isRTL ? 'قبل الضريبة:' : 'Before:'}</span><span className="font-bold">{fmt(moneyFlow.studentRefundsPendingTotal)}</span></div>
+              <div className="flex justify-between text-rose-600"><span>{isRTL ? 'الضريبة:' : 'Tax:'}</span><span className="font-bold">-{fmt(moneyFlow.studentPendingTax.totalTaxAmount)}</span></div>
+              <div className="flex justify-between font-black text-rose-700 border-t pt-1"><span>{isRTL ? 'بعد الضريبة:' : 'After:'}</span><span>{fmt(moneyFlow.studentPendingTax.netAfterTax)}</span></div>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -569,7 +732,12 @@ export const AccountingLedger = () => {
           <TabsTrigger value="ledger">{isRTL ? 'سجل المعاملات' : 'Transaction Ledger'}</TabsTrigger>
           <TabsTrigger value="courses">{isRTL ? 'حسابات الدورات' : 'Course Accounts'}</TabsTrigger>
           <TabsTrigger value="instructors">{isRTL ? 'حسابات المعلمين' : 'Instructor Accounts'}</TabsTrigger>
+          <TabsTrigger value="students">{isRTL ? 'مستحقات الطلاب المنسحبين' : 'Student Dues & Refunds'}</TabsTrigger>
           <TabsTrigger value="methods">{isRTL ? 'طرق الدفع' : 'Payment Methods'}</TabsTrigger>
+          <TabsTrigger value="taxes" className="gap-1.5 text-amber-700 dark:text-amber-400 font-bold">
+            <Percent className="w-3.5 h-3.5" />
+            {isRTL ? `إدارة الضريبة (${totalActiveTaxRate}%)` : `Taxes (${totalActiveTaxRate}%)`}
+          </TabsTrigger>
         </TabsList>
 
         {/* Full Transaction Ledger */}
@@ -631,10 +799,12 @@ export const AccountingLedger = () => {
                       <TableHead>{isRTL ? 'الطالب' : 'Student'}</TableHead>
                       <TableHead>{isRTL ? 'الدورة' : 'Course'}</TableHead>
                       <TableHead>{isRTL ? 'المعلم' : 'Instructor'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'المبلغ' : 'Amount'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'المبلغ (قبل الضريبة)' : 'Gross'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? `الضريبة (${totalActiveTaxRate}%)` : 'Tax'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'بعد الضريبة' : 'Net'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'خصم' : 'Disc.'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'المعلم' : 'Instr.'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'المنصة' : 'Platform'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'المعلم (قبل/بعد)' : 'Instr.'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'المنصة (قبل/بعد)' : 'Platform'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'الطريقة' : 'Method'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'الحالة' : 'Status'}</TableHead>
                     </TableRow>
@@ -668,11 +838,35 @@ export const AccountingLedger = () => {
                             </div>
                           )}
                         </TableCell>
+                        <TableCell className="text-center text-rose-600 text-xs font-medium">
+                          {l.status === 'paid' && l.taxAmount > 0 ? `-${fmt(l.taxAmount)}` : '-'}
+                        </TableCell>
+                        <TableCell className="text-center font-bold text-emerald-700 text-sm">
+                          {l.status === 'paid' ? fmt(l.netAfterTax) : '-'}
+                        </TableCell>
                         <TableCell className="text-center text-purple-600 text-sm">
                           {l.couponDiscount > 0 ? fmt(l.couponDiscount) : '-'}
                         </TableCell>
-                        <TableCell className="text-center text-amber-600 text-sm">{l.instructorAmount > 0 ? fmt(l.instructorAmount) : '-'}</TableCell>
-                        <TableCell className="text-center text-green-600 text-sm">{l.platformAmount > 0 ? fmt(l.platformAmount) : '-'}</TableCell>
+                        <TableCell className="text-center text-amber-600 text-xs">
+                          {l.instructorAmount > 0 ? (
+                            <div>
+                              <div className="font-semibold">{fmt(l.instructorAmount)}</div>
+                              {totalActiveTaxRate > 0 && (
+                                <div className="text-[10px] text-muted-foreground">{isRTL ? 'بعد:' : 'Net:'} {fmt(l.instructorAfterTax)}</div>
+                              )}
+                            </div>
+                          ) : '-'}
+                        </TableCell>
+                        <TableCell className="text-center text-green-600 text-xs">
+                          {l.platformAmount > 0 ? (
+                            <div>
+                              <div className="font-semibold">{fmt(l.platformAmount)}</div>
+                              {totalActiveTaxRate > 0 && (
+                                <div className="text-[10px] text-muted-foreground">{isRTL ? 'بعد:' : 'Net:'} {fmt(l.platformAfterTax)}</div>
+                              )}
+                            </div>
+                          ) : '-'}
+                        </TableCell>
                         <TableCell className="text-center">
                           <Badge variant="outline" className="text-xs">{methodLabel(l.method)}</Badge>
                         </TableCell>
@@ -714,10 +908,12 @@ export const AccountingLedger = () => {
                       <TableHead className="text-center">{isRTL ? 'المبيعات' : 'Sales'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'المسجلين' : 'Enrolled'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'السعر' : 'Price'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'الإيرادات' : 'Revenue'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'قبل الضريبة' : 'Gross'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? `الضريبة (${totalActiveTaxRate}%)` : 'Tax'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'بعد الضريبة' : 'Net'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'العمولة' : 'Comm.'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'للمعلم' : 'Instructor'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'للمنصة' : 'Platform'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'للمعلم (قبل/بعد)' : 'Instructor'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'للمنصة (قبل/بعد)' : 'Platform'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'مدفوع' : 'Paid'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'معلق' : 'Pending'}</TableHead>
                     </TableRow>
@@ -731,9 +927,17 @@ export const AccountingLedger = () => {
                         <TableCell className="text-center">{c.enrollmentsCount}</TableCell>
                         <TableCell className="text-center text-sm">{fmt(c.listPrice)}</TableCell>
                         <TableCell className="text-center font-bold">{fmt(c.grossRevenue)}</TableCell>
+                        <TableCell className="text-center text-rose-600 text-xs">{c.taxAmount > 0 ? `-${fmt(c.taxAmount)}` : '-'}</TableCell>
+                        <TableCell className="text-center font-bold text-emerald-700">{fmt(c.netAfterTax)}</TableCell>
                         <TableCell className="text-center text-sm">{c.commission}%</TableCell>
-                        <TableCell className="text-center text-amber-600">{fmt(c.instructorShare)}</TableCell>
-                        <TableCell className="text-center text-green-600 font-semibold">{fmt(c.platformShare)}</TableCell>
+                        <TableCell className="text-center text-amber-600 text-xs">
+                          <div className="font-semibold">{fmt(c.instructorShare)}</div>
+                          {totalActiveTaxRate > 0 && <div className="text-[10px] text-muted-foreground">{isRTL ? 'بعد:' : 'Net:'} {fmt(c.instructorAfterTax)}</div>}
+                        </TableCell>
+                        <TableCell className="text-center text-green-600 text-xs">
+                          <div className="font-semibold">{fmt(c.platformShare)}</div>
+                          {totalActiveTaxRate > 0 && <div className="text-[10px] text-muted-foreground">{isRTL ? 'بعد:' : 'Net:'} {fmt(c.platformAfterTax)}</div>}
+                        </TableCell>
                         <TableCell className="text-center text-green-600 text-sm">{fmt(c.paidToInstructor)}</TableCell>
                         <TableCell className="text-center text-amber-600 text-sm">{fmt(c.pendingForInstructor)}</TableCell>
                       </TableRow>
@@ -766,9 +970,11 @@ export const AccountingLedger = () => {
                       <TableHead>{isRTL ? 'المعلم' : 'Instructor'}</TableHead>
                       <TableHead>{isRTL ? 'البريد' : 'Email'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'الدورات' : 'Courses'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'إجمالي الأرباح' : 'Total Earned'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'الأرباح قبل الضريبة' : 'Gross Earned'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? `الضريبة (${totalActiveTaxRate}%)` : 'Tax'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'الصافي بعد الضريبة' : 'Net Earned'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'مدفوع' : 'Paid'}</TableHead>
-                      <TableHead className="text-center">{isRTL ? 'معلق' : 'Pending'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'المتبقي للمعلم (قبل/بعد)' : 'Owed (Gross/Net)'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'تم سحبه' : 'Withdrawn'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'سحب معلق' : 'Pend. Wd.'}</TableHead>
                       <TableHead className="text-center">{isRTL ? 'الرصيد' : 'Balance'}</TableHead>
@@ -781,8 +987,13 @@ export const AccountingLedger = () => {
                         <TableCell className="text-muted-foreground text-sm">{inst.email}</TableCell>
                         <TableCell className="text-center"><Badge variant="outline">{inst.coursesCount}</Badge></TableCell>
                         <TableCell className="text-center font-bold">{fmt(inst.totalEarned)}</TableCell>
+                        <TableCell className="text-center text-rose-600 text-xs">{inst.earnedTaxAmount > 0 ? `-${fmt(inst.earnedTaxAmount)}` : '-'}</TableCell>
+                        <TableCell className="text-center font-bold text-emerald-700">{fmt(inst.earnedAfterTax)}</TableCell>
                         <TableCell className="text-center text-green-600">{fmt(inst.totalPaid)}</TableCell>
-                        <TableCell className="text-center text-amber-600">{fmt(inst.totalPending)}</TableCell>
+                        <TableCell className="text-center text-amber-600 text-xs">
+                          <div className="font-bold">{fmt(inst.totalPending)}</div>
+                          {totalActiveTaxRate > 0 && <div className="text-[10px] text-muted-foreground">{isRTL ? 'بعد:' : 'Net:'} {fmt(inst.pendingAfterTax)}</div>}
+                        </TableCell>
                         <TableCell className="text-center">{fmt(inst.totalWithdrawn)}</TableCell>
                         <TableCell className="text-center text-amber-600">{fmt(inst.pendingWithdrawal)}</TableCell>
                         <TableCell className="text-center font-bold">
@@ -802,6 +1013,70 @@ export const AccountingLedger = () => {
                   </TableBody>
                 </Table>
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Student Dues & Refunds */}
+        <TabsContent value="students">
+          <Card>
+            <CardHeader>
+              <CardTitle>{isRTL ? 'مستحقات الطلاب المنسحبين والاستردادات (قبل وبعد الضريبة)' : 'Student Dues & Refunds (Before & After Tax)'}</CardTitle>
+              <CardDescription>
+                {isRTL
+                  ? `المتبقي للطلاب (معلق): ${fmt(moneyFlow.studentRefundsPendingTotal)} قبل الضريبة (${fmt(moneyFlow.studentPendingTax.netAfterTax)} بعد الضريبة) | تم تحويله: ${fmt(moneyFlow.studentRefundsPaidTotal)}`
+                  : `Pending student refunds: ${fmt(moneyFlow.studentRefundsPendingTotal)} gross (${fmt(moneyFlow.studentPendingTax.netAfterTax)} net) | Paid: ${fmt(moneyFlow.studentRefundsPaidTotal)}`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{isRTL ? 'التاريخ' : 'Date'}</TableHead>
+                      <TableHead>{isRTL ? 'الطالب' : 'Student'}</TableHead>
+                      <TableHead>{isRTL ? 'الدورة' : 'Course'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'المبلغ قبل الضريبة' : 'Gross'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? `الضريبة (${totalActiveTaxRate}%)` : 'Tax'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'الصافي بعد الضريبة' : 'Net'}</TableHead>
+                      <TableHead className="text-center">{isRTL ? 'الحالة' : 'Status'}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {studentRefundsDetailed.map((r: any) => (
+                      <TableRow key={r.id}>
+                        <TableCell className="text-xs">{fmtDate(r.date)}</TableCell>
+                        <TableCell className="font-medium text-sm">{r.studentName}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">{r.courseTitle}</TableCell>
+                        <TableCell className="text-center font-bold">{fmt(r.amount)}</TableCell>
+                        <TableCell className="text-center text-rose-600 text-xs">{r.taxAmount > 0 ? `-${fmt(r.taxAmount)}` : '-'}</TableCell>
+                        <TableCell className="text-center font-bold text-emerald-700">{fmt(r.netAfterTax)}</TableCell>
+                        <TableCell className="text-center">
+                          <Badge variant={r.status === 'paid' ? 'default' : 'secondary'}>
+                            {r.status === 'paid' ? (isRTL ? 'تم التحويل' : 'Paid') : (isRTL ? 'مستحق للطالب' : 'Due')}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {studentRefundsDetailed.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                          {isRTL ? 'لا توجد مستحقات أو طلبات استرداد للطلاب حالياً' : 'No student refund dues'}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Taxes Tab directly inside Accounting Ledger */}
+        <TabsContent value="taxes">
+          <Card>
+            <CardContent className="p-6">
+              <TaxManagement compact />
             </CardContent>
           </Card>
         </TabsContent>

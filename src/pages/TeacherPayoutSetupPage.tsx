@@ -33,6 +33,7 @@ import {
   sendLifecycleEmail,
   PayoutType,
 } from '@/lib/teacherLifecycleService';
+import { OfferTaxBreakdownCard } from '@/components/negotiation/OfferTaxBreakdownCard';
 
 export const TeacherPayoutSetupPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -290,7 +291,7 @@ export const TeacherPayoutSetupPage: React.FC = () => {
                 <div className="space-y-3 text-start">
                   <div className="flex items-center justify-between">
                     <Label className="text-slate-800 font-bold text-sm">
-                      نسبة المعلم المقترحة من مبيعات الدورة (%):
+                      نسبة المعلم المقترحة من مبيعات الدورة (قبل الضريبة %):
                     </Label>
                     <span className="font-black text-amber-700 text-xl font-mono">{percentageRate}%</span>
                   </div>
@@ -332,7 +333,9 @@ export const TeacherPayoutSetupPage: React.FC = () => {
               {(selectedType === 'fixed_per_course' || selectedType === 'hybrid') && (
                 <div className="space-y-3 text-start pt-2">
                   <Label className="text-slate-800 font-bold text-sm">
-                    {selectedType === 'hybrid' ? 'المبلغ المقطوع الأساسي (ر.س):' : 'المبلغ المقطوع المطلوب عن الدورة كاملة (ر.س):'}
+                    {selectedType === 'hybrid'
+                      ? 'المبلغ المقطوع الأساسي (قبل الضريبة - ر.س):'
+                      : 'المبلغ المقطوع المطلوب عن الدورة كاملة (قبل الضريبة - ر.س):'}
                   </Label>
                   <div className="flex items-center gap-3">
                     <Input
@@ -364,6 +367,13 @@ export const TeacherPayoutSetupPage: React.FC = () => {
                   className="bg-white border-slate-300 text-slate-900 focus:border-amber-500 min-h-[90px] text-sm"
                 />
               </div>
+
+              {/* Live Before-Tax & Platform Tax Breakdown */}
+              <OfferTaxBreakdownCard
+                percentageRate={selectedType === 'fixed_per_course' ? null : Number(percentageRate) || 0}
+                fixedAmount={selectedType === 'percentage' ? null : Number(fixedAmount) || 0}
+                model={selectedType}
+              />
 
               {/* Summary / Confirmation Callout */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-start">

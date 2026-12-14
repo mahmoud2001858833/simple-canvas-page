@@ -1,4 +1,5 @@
-import { BookOpen, Award, GraduationCap } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { BookOpen, Award, GraduationCap, ArrowLeft, ArrowRight } from 'lucide-react';
 import type { TeacherCardData } from '@/lib/teacherCards';
 
 interface Props {
@@ -85,6 +86,20 @@ export function TeacherCard({ card, coursesCount, isRTL = true, className = '' }
             </span>
           )}
         </div>
+
+        {/* Teacher Courses CTA Button */}
+        {card.instructor_id && (
+          <div className="mt-4 pt-3 border-t border-[hsl(43_82%_56%/0.18)]">
+            <Link
+              to={`/courses?instructor=${encodeURIComponent(card.instructor_id)}`}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[hsl(43_82%_52%)] to-[hsl(38_88%_46%)] px-4 py-2.5 text-sm font-bold text-[hsl(165_55%_8%)] shadow-md transition-all hover:brightness-110 active:scale-[0.98]"
+            >
+              <BookOpen className="h-4 w-4 shrink-0" />
+              <span>{isRTL ? 'دورات المعلم' : "Teacher's Courses"}</span>
+              {isRTL ? <ArrowLeft className="h-4 w-4 shrink-0" /> : <ArrowRight className="h-4 w-4 shrink-0" />}
+            </Link>
+          </div>
+        )}
       </div>
     </article>
   );

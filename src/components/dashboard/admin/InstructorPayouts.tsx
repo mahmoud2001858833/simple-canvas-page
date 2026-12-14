@@ -17,6 +17,7 @@ import { Wallet, CalendarClock, AlertTriangle, Receipt, Loader2, CheckCircle2, H
 import { toast } from 'sonner';
 import { format, addDays, addMonths, differenceInCalendarDays } from 'date-fns';
 import { ar, enUS } from 'date-fns/locale';
+import { usePlatformTaxes, calculateTaxBreakdown } from '@/lib/taxService';
 
 type Period = 'weekly' | 'monthly' | 'per_course';
 
@@ -52,6 +53,7 @@ export const InstructorPayouts = () => {
   const [receipt, setReceipt] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
+  const { taxes, totalActiveTaxRate } = usePlatformTaxes();
 
   const handleCopyIban = (iban: string) => {
     navigator.clipboard.writeText(iban);
@@ -251,6 +253,7 @@ export const InstructorPayouts = () => {
   };
 
   const totalDue = rows.reduce((s, r) => s + r.total, 0);
+  const totalDueTax = calculateTaxBreakdown(totalDue, taxes);
   const overdueCount = rows.filter(r => r.overdue).length;
 
   return (
@@ -259,8 +262,15 @@ export const InstructorPayouts = () => {
         <Card>
           <CardContent className="p-4">
             <Wallet className="w-5 h-5 text-primary mb-2" />
-            <p className="text-sm text-muted-foreground">{isRTL ? 'إجمالي المستحقات' : 'Total Due'}</p>
+            <p className="text-sm text-muted-foreground">{isRTL ? 'إجمالي المستحقات (قبل الضريبة)' : 'Total Due (Before Tax)'}</p>
             <p className="text-2xl font-bold">{totalDue.toLocaleString()} ر.س</p>
+            {totalActiveTaxRate > 0 && (
+              <p className="text-xs text-muted-foreground mt-1">
+                {isRTL
+                  ? `الضريبة (${totalActiveTaxRate}%): -${totalDueTax.totalTaxAmount.toLocaleString()} ر.س | الصافي: ${totalDueTax.netAfterTax.toLocaleString()} ر.س`
+                  : `Tax (${totalActiveTaxRate}%): -${totalDueTax.totalTaxAmount.toLocaleString()} | Net: ${totalDueTax.netAfterTax.toLocaleString()} SAR`}
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>

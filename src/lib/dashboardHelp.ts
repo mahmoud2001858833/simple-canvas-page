@@ -58,6 +58,7 @@ export const ITEM_HELP: Record<string, Bilingual> = {
   'abandoned-payments': { ar: 'المدفوعات المعلّقة لأكثر من 24 ساعة مع إمكانية التذكير والتصدير.', en: 'Payments pending 24h+ with reminders and export.' },
   'payment-methods': { ar: 'تحكم كامل في طرق الدفع المتاحة لكل دورة.', en: 'Full control of payment methods per course.' },
   'financial-dashboard': { ar: 'المصاريف والإيرادات ومؤشرات الربحية.', en: 'Expenses, revenue and profitability indicators.' },
+  taxes: { ar: 'إضافة وتعديل الضرائب النظامية وتطبيقها تلقائياً على دفتر الحسابات والأرباح وغرفة المفاوضة.', en: 'Configure platform taxes applied automatically across ledger, earnings, and negotiations.' },
   accounting: { ar: 'دفتر الحسابات التفصيلي للعمليات المالية.', en: 'Detailed accounting ledger of financial operations.' },
   coupons: { ar: 'إنشاء كوبونات خصم وربطها بدورات محددة.', en: 'Create discount coupons and bind them to courses.' },
   reports: { ar: 'تقارير شاملة قابلة للتصدير.', en: 'Comprehensive exportable reports.' },
@@ -126,7 +127,7 @@ export const ADMIN_GROUPS: SidebarGroupDef[] = [
     'Finance & Payments',
     'المدفوعات، الأقساط، المصاريف، دفتر الحسابات، مستحقات المعلمين، السحوبات، الاسترداد والكوبونات.',
     'Payments, installments, financial dashboard, ledger, teacher payouts, withdrawals, refunds & coupons.',
-    ['payments', 'live-payments', 'abandoned-payments', 'payment-methods', 'monthly-installments', 'financial-dashboard', 'accounting', 'payout-negotiations', 'instructor-payouts', 'withdrawals', 'student-refunds', 'coupons']
+    ['payments', 'live-payments', 'abandoned-payments', 'payment-methods', 'monthly-installments', 'financial-dashboard', 'taxes', 'accounting', 'payout-negotiations', 'instructor-payouts', 'withdrawals', 'student-refunds', 'coupons']
   ),
   GROUP(
     'academic',
