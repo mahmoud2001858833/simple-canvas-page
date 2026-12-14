@@ -15,6 +15,7 @@ import {
   ExternalLink,
   HelpCircle,
   CheckCircle2,
+  Edit,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { QuizEditor } from './QuizEditor';
@@ -43,6 +44,7 @@ export const QuestionCourseSectionManager = ({
 
   const [quizEditorOpen, setQuizEditorOpen] = useState(false);
   const [editorMode, setEditorMode] = useState<'manual' | 'excel'>('manual');
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
 
   const { data: exams = [], isLoading } = useQuery({
     queryKey: ['section-electronic-exams', chapterId],
@@ -92,7 +94,8 @@ export const QuestionCourseSectionManager = ({
     },
   });
 
-  const openEditor = (mode: 'manual' | 'excel') => {
+  const openEditor = (mode: 'manual' | 'excel', quizIdToEdit: string | null = null) => {
+    setEditingQuizId(quizIdToEdit);
     setEditorMode(mode);
     setQuizEditorOpen(true);
   };
@@ -211,7 +214,16 @@ export const QuestionCourseSectionManager = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="gap-1.5 font-bold"
+                    onClick={() => openEditor('manual', exam.id)}
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                    {isRTL ? 'تعديل الأسئلة' : 'Edit Questions'}
+                  </Button>
                   <Button variant="outline" size="sm" asChild className="gap-1.5">
                     <Link to={`/quiz/${exam.id}`}>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -237,14 +249,17 @@ export const QuestionCourseSectionManager = ({
         </div>
       )}
 
-      {/* Electronic-Only Exam Editor (Manual + Excel) */}
+      {/* Electronic-Only Exam Editor (Create & Edit, Manual + Excel) */}
       <QuizEditor
-        key={`${chapterId}-${editorMode}-${quizEditorOpen ? 'open' : 'closed'}`}
         open={quizEditorOpen}
-        onOpenChange={setQuizEditorOpen}
+        onOpenChange={(open) => {
+          setQuizEditorOpen(open);
+          if (!open) setEditingQuizId(null);
+        }}
         chapterId={chapterId}
         courseId={courseId}
         initialMode={editorMode}
+        quizId={editingQuizId}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: ['section-electronic-exams', chapterId] });
           queryClient.invalidateQueries({ queryKey: ['chapter-exam-counts', courseId] });

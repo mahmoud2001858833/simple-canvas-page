@@ -91,6 +91,7 @@ export const LessonsManagement = ({ courseId, courseTitle, chapterId, onBack }: 
   const [showFileUploader, setShowFileUploader] = useState(false);
   const [showQuizPdf, setShowQuizPdf] = useState(false);
   const [showQuizEditor, setShowQuizEditor] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
 
   // Video preview state
   const [showPreview, setShowPreview] = useState(false);
@@ -483,7 +484,7 @@ export const LessonsManagement = ({ courseId, courseTitle, chapterId, onBack }: 
                     <FileText className="w-4 h-4 me-2" />
                     {language === 'ar' ? 'امتحان PDF' : 'PDF Quiz'}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setShowQuizEditor(true)}>
+                  <DropdownMenuItem onClick={() => { setEditingQuizId(null); setShowQuizEditor(true); }}>
                     <ClipboardList className="w-4 h-4 me-2" />
                     {language === 'ar' ? 'امتحان إلكتروني' : 'Interactive Quiz'}
                   </DropdownMenuItem>
@@ -682,6 +683,16 @@ export const LessonsManagement = ({ courseId, courseTitle, chapterId, onBack }: 
               <Badge variant="outline" className="text-xs">
                 {quiz.quiz_type === 'pdf' ? 'PDF' : (language === 'ar' ? 'إلكتروني' : 'Interactive')}
               </Badge>
+              {quiz.quiz_type !== 'pdf' && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => { setEditingQuizId(quiz.id); setShowQuizEditor(true); }}
+                  title={language === 'ar' ? 'تعديل الأسئلة' : 'Edit Questions'}
+                >
+                  <Edit className="w-4 h-4" />
+                </Button>
+              )}
               <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteQuiz(quiz.id)}>
                 <Trash2 className="w-4 h-4" />
               </Button>
@@ -967,9 +978,10 @@ export const LessonsManagement = ({ courseId, courseTitle, chapterId, onBack }: 
           />
           <QuizEditor
             open={showQuizEditor}
-            onOpenChange={setShowQuizEditor}
+            onOpenChange={(open) => { setShowQuizEditor(open); if (!open) setEditingQuizId(null); }}
             chapterId={chapterId}
             courseId={courseId}
+            quizId={editingQuizId}
             onSuccess={invalidateContent}
           />
         </>

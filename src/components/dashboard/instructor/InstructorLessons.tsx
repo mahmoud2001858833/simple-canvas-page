@@ -60,6 +60,7 @@ export const InstructorLessons = ({ courseId, courseTitle, chapterId, chapterTit
   const [showFileUploader, setShowFileUploader] = useState(false);
   const [showQuizPdf, setShowQuizPdf] = useState(false);
   const [showQuizEditor, setShowQuizEditor] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
   const [generatingTranscript, setGeneratingTranscript] = useState<string | null>(null);
 
   const handleGenerateTranscript = async (lessonId: string) => {
@@ -524,7 +525,7 @@ export const InstructorLessons = ({ courseId, courseTitle, chapterId, chapterTit
                       <FileText className="w-4 h-4 me-2" />
                       {language === 'ar' ? 'كويز PDF' : 'PDF Quiz'}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setShowQuizEditor(true)}>
+                    <DropdownMenuItem onClick={() => { setEditingQuizId(null); setShowQuizEditor(true); }}>
                       <ClipboardList className="w-4 h-4 me-2" />
                       {language === 'ar' ? 'كويز إلكتروني' : 'Interactive Quiz'}
                     </DropdownMenuItem>
@@ -650,6 +651,16 @@ export const InstructorLessons = ({ courseId, courseTitle, chapterId, chapterTit
               <Badge variant="outline" className="text-xs">
                 {quiz.quiz_type === 'pdf' ? 'PDF' : (language === 'ar' ? 'إلكتروني' : 'Interactive')}
               </Badge>
+              {quiz.quiz_type !== 'pdf' && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => { setEditingQuizId(quiz.id); setShowQuizEditor(true); }}
+                  title={language === 'ar' ? 'تعديل الأسئلة' : 'Edit Questions'}
+                >
+                  <Edit className="w-4 h-4" />
+                </Button>
+              )}
               {/* Delete restricted to admins per platform policy */}
             </div>
           ))}
@@ -800,7 +811,14 @@ export const InstructorLessons = ({ courseId, courseTitle, chapterId, chapterTit
         <>
           <ChapterFileUploader open={showFileUploader} onOpenChange={setShowFileUploader} chapterId={chapterId} courseId={courseId} onSuccess={invalidateContent} />
           <QuizPdfUploader open={showQuizPdf} onOpenChange={setShowQuizPdf} chapterId={chapterId} courseId={courseId} onSuccess={invalidateContent} />
-          <QuizEditor open={showQuizEditor} onOpenChange={setShowQuizEditor} chapterId={chapterId} courseId={courseId} onSuccess={invalidateContent} />
+          <QuizEditor
+            open={showQuizEditor}
+            onOpenChange={(open) => { setShowQuizEditor(open); if (!open) setEditingQuizId(null); }}
+            chapterId={chapterId}
+            courseId={courseId}
+            quizId={editingQuizId}
+            onSuccess={invalidateContent}
+          />
         </>
       )}
     </div>
