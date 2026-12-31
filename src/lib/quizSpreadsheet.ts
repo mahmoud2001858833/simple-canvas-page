@@ -7,6 +7,8 @@
 // An option starting with "*" is also taken as the correct one.
 // Without a header row: column A is the question, the last column the answer, the rest options.
 
+import type { SheetMath } from './xlsxMath';
+
 export interface ImportedOption { text: string; text_ar: string; is_correct: boolean }
 export interface ImportedQuestion { question: string; question_ar: string; options: ImportedOption[] }
 export interface ImportProblem { row: number; message: string }
@@ -55,7 +57,13 @@ export function resolveAnswer(answer: Cell, options: string[]): number | null {
     const i = AR_LETTER_ALIASES[letter];
     return i < options.length ? i : null;
   }
-  const byText = options.findIndex((o) => key(o) === key(a));
+  // Exact match first: the loose one ignores signs, so "-1" would otherwise match "1".
+  const exact = options.findIndex((o) => norm(o) === a);
+  if (exact >= 0) return exact;
+  const loose = /[\d$\\^=+−-]/.test(a)
+    ? (v: string) => norm(v).toLowerCase().replace(/\s/g, '').replace(/−/g, '-')
+    : key;
+  const byText = options.findIndex((o) => loose(o) === loose(a));
   return byText >= 0 ? byText : null;
 }
 
@@ -207,15 +215,45 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Reads an .xlsx or .csv file into rows (first sheet). */
-export async function readQuizFile(file: File): Promise<Cell[][]> {
+/** Puts equations into their cells and turns fractions Excel stored as dates back into text. */
+export function mergeSheetMath(rows: Cell[][], math: SheetMath): { rows: Cell[][]; problems: ImportProblem[] } {
+  const problems: ImportProblem[] = [];
+  const out = rows.map((row, i) =>
+    (row || []).map((c) => {
+      if (!(c instanceof Date)) return c;
+      const text = `${c.getUTCMonth() + 1}/${c.getUTCDate()}`;
+      problems.push({ row: i + 1, message: `Excel حوّل كسراً إلى تاريخ؛ كتبناه ${text}، راجعه (اجعل تنسيق الخلية "نص")` });
+      return text;
+    })
+  );
+  for (const { row, col, tex } of math.equations) {
+    while (out.length <= row) out.push([]);
+    while (out[row].length <= col) out[row].push(null);
+    out[row][col] = `${norm(out[row][col])} $${tex}$`.trim();
+  }
+  for (const row of math.pictureRows) {
+    problems.push({ row: row + 1, message: 'في هذا الصف صورة ولا يمكن استيرادها؛ اكتب المعادلة من أزرار الرموز' });
+  }
+  return { rows: out, problems };
+}
+
+/** Reads an .xlsx or .csv file (first sheet) into rows, plus rows that need attention. */
+export async function readQuizFile(file: File): Promise<{ rows: Cell[][]; problems: ImportProblem[] }> {
   const name = file.name.toLowerCase();
   if (file.size > 5 * 1024 * 1024) throw new Error('حجم الملف أكبر من 5 ميغابايت');
-  if (name.endsWith('.csv')) return parseCsv(await file.text());
+  if (name.endsWith('.csv')) return { rows: parseCsv(await file.text()), problems: [] };
   if (name.endsWith('.xls')) throw new Error('صيغة .xls القديمة غير مدعومة؛ احفظ الملف بصيغة .xlsx من Excel');
   if (!name.endsWith('.xlsx')) throw new Error('ارفع ملف Excel بصيغة .xlsx أو ملف .csv');
-  const { readSheet } = await import('read-excel-file/browser');
-  return (await readSheet(file)) as Cell[][];
+  const [{ readSheet }, { readSheetMath }] = await Promise.all([import('read-excel-file/browser'), import('./xlsxMath')]);
+  const [rows, math] = await Promise.all([
+    readSheet(file) as Promise<Cell[][]>,
+    // The questions still import without their equations if the drawing cannot be read.
+    readSheetMath(file).catch((e): SheetMath => {
+      console.warn('Could not read equations from the sheet', e);
+      return { equations: [], pictureRows: [] };
+    }),
+  ]);
+  return mergeSheetMath(rows, math);
 }
 
 /** A ready-to-fill CSV template (opens in Excel with Arabic intact thanks to the BOM). */
@@ -225,6 +263,7 @@ export function quizTemplateCsv(): Blob {
     ['ما هو العدد الذري للكربون؟', '4', '6', '8', '12', '2'],
     ['أي من التالي غاز نبيل؟', 'الأكسجين', 'النيتروجين', 'الأرغون', 'الهيدروجين', 'ج'],
     ['What is the chemical symbol of sodium?', 'S', 'Na', 'So', 'N', 'B'],
+    ['ما ناتج $\\frac{1}{2}+\\frac{1}{4}$ ؟', '$\\frac{3}{4}$', '$\\frac{2}{6}$', '$\\frac{1}{8}$', '1', 'أ'],
   ];
   const csv = rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');
   return new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });

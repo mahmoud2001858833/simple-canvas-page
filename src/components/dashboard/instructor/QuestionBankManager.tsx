@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -15,6 +15,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { ListSkeleton } from '@/components/ui/skeletons';
 import { toast } from 'sonner';
+import { MathPalette, mathField } from '@/components/math/MathPalette';
+import { MathPreview, MathText } from '@/components/math/MathText';
 import {
   Plus, Search, X, Trash2, Edit, BookOpen, Shuffle, Filter,
   HelpCircle, CheckCircle, BarChart3
@@ -45,6 +47,7 @@ export const QuestionBankManager = () => {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const fieldsRef = useRef<HTMLDivElement>(null);
   const [filterCourse, setFilterCourse] = useState('all');
   const [filterDifficulty, setFilterDifficulty] = useState('all');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -377,7 +380,7 @@ export const QuestionBankManager = () => {
                 <TableRow key={q.id}>
                   <TableCell className="text-muted-foreground">{idx + 1}</TableCell>
                   <TableCell className="max-w-xs">
-                    <p className="font-medium text-sm truncate">{isAr ? q.question_ar : q.question}</p>
+                    <p className="font-medium text-sm truncate"><MathText text={isAr ? q.question_ar || q.question : q.question || q.question_ar} /></p>
                     {q.tags?.length > 0 && (
                       <div className="flex gap-1 mt-1 flex-wrap">
                         {q.tags.slice(0, 3).map((tag: string, i: number) => (
@@ -414,15 +417,18 @@ export const QuestionBankManager = () => {
           <DialogHeader>
             <DialogTitle>{editId ? t.edit : t.add}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4" ref={fieldsRef}>
+            <MathPalette scope={fieldsRef} isRTL={isAr} />
             <div className="grid md:grid-cols-2 gap-4">
               <div>
                 <Label>{t.questionAr}</Label>
-                <Textarea value={form.question_ar} onChange={e => setForm({ ...form, question_ar: e.target.value })} />
+                <Textarea {...mathField} dir="rtl" value={form.question_ar} onChange={e => setForm({ ...form, question_ar: e.target.value })} />
+                <MathPreview text={form.question_ar} isRTL={isAr} className="mt-1" />
               </div>
               <div>
                 <Label>{t.question}</Label>
-                <Textarea value={form.question} onChange={e => setForm({ ...form, question: e.target.value })} />
+                <Textarea {...mathField} dir="ltr" value={form.question} onChange={e => setForm({ ...form, question: e.target.value })} />
+                <MathPreview text={form.question} isRTL={isAr} className="mt-1" />
               </div>
             </div>
             <div className="grid md:grid-cols-3 gap-4">
@@ -437,10 +443,10 @@ export const QuestionBankManager = () => {
               </div>
               <div>
                 <Label>{t.chapter}</Label>
-                <Select value={form.chapter_id} onValueChange={v => setForm({ ...form, chapter_id: v })}>
+                <Select value={form.chapter_id || 'all'} onValueChange={v => setForm({ ...form, chapter_id: v === 'all' ? '' : v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">{t.all}</SelectItem>
+                    <SelectItem value="all">{t.all}</SelectItem>
                     {chapters.map((ch: any) => <SelectItem key={ch.id} value={ch.id}>{isAr ? ch.title_ar : ch.title}</SelectItem>)}
                   </SelectContent>
                 </Select>
@@ -466,7 +472,7 @@ export const QuestionBankManager = () => {
               <Label className="mb-2 block">{t.options}</Label>
               <div className="space-y-2">
                 {form.options.map((opt, i) => (
-                  <div key={i} className="flex items-center gap-2">
+                  <div key={i} className="flex flex-wrap items-center gap-2">
                     <Checkbox
                       checked={opt.is_correct}
                       onCheckedChange={checked => {
@@ -476,6 +482,7 @@ export const QuestionBankManager = () => {
                       }}
                     />
                     <Input
+                      {...mathField}
                       placeholder={`${t.optionTextAr} ${i + 1}`}
                       value={opt.text_ar}
                       onChange={e => {
@@ -486,6 +493,7 @@ export const QuestionBankManager = () => {
                       className="flex-1"
                     />
                     <Input
+                      {...mathField}
                       placeholder={`${t.optionText} ${i + 1}`}
                       value={opt.text}
                       onChange={e => {
@@ -501,6 +509,8 @@ export const QuestionBankManager = () => {
                         setForm({ ...form, options: opts });
                       }}><X className="w-4 h-4" /></Button>
                     )}
+                    <MathPreview text={opt.text_ar} isRTL={isAr} className="w-full" />
+                    {opt.text !== opt.text_ar && <MathPreview text={opt.text} isRTL={isAr} className="w-full" />}
                   </div>
                 ))}
                 {form.options.length < 6 && (
@@ -537,10 +547,10 @@ export const QuestionBankManager = () => {
             </div>
             <div>
               <Label>{t.chapter} ({isAr ? 'اختياري' : 'Optional'})</Label>
-              <Select value={generateChapter} onValueChange={setGenerateChapter}>
+              <Select value={generateChapter || 'all'} onValueChange={v => setGenerateChapter(v === 'all' ? '' : v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">{t.all}</SelectItem>
+                  <SelectItem value="all">{t.all}</SelectItem>
                   {chapters.map((ch: any) => <SelectItem key={ch.id} value={ch.id}>{isAr ? ch.title_ar : ch.title}</SelectItem>)}
                 </SelectContent>
               </Select>

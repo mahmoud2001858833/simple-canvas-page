@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -6,21 +6,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   Plus,
-  Trash2,
   Loader2,
   Save,
   FileSpreadsheet,
   Download,
   AlertTriangle,
-  Check,
   Languages,
-  Wand2,
 } from 'lucide-react';
 import { readQuizFile, rowsToQuestions, quizTemplateCsv, type ImportProblem } from '@/lib/quizSpreadsheet';
+import { runPool } from '@/lib/runPool';
+import { MathPalette } from '@/components/math/MathPalette';
+import { QuizQuestionCard, type OptionDraft, type QuestionActions, type QuestionDraft } from './QuizQuestionCard';
 import { toast } from 'sonner';
 
 interface QuizEditorProps {
@@ -34,25 +33,11 @@ interface QuizEditorProps {
   quizId?: string | null;
 }
 
-interface OptionDraft {
-  id?: string;
-  text: string;
-  text_ar: string;
-  is_correct: boolean;
-}
-
-interface QuestionDraft {
-  id?: string;
-  question: string;
-  question_ar: string;
-  options: OptionDraft[];
-}
-
-const ARABIC_LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
-const ENGLISH_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const newUid = () => Math.random().toString(36).slice(2);
 
 function createDefaultQuestion(): QuestionDraft {
   return {
+    uid: newUid(),
     question: '',
     question_ar: '',
     options: [
@@ -76,7 +61,6 @@ export const QuizEditor = ({
   const { language, dir } = useLanguage();
   const isRTL = language === 'ar';
   const queryClient = useQueryClient();
-  const letters = isRTL ? ARABIC_LETTERS : ENGLISH_LETTERS;
 
   const isEditMode = Boolean(quizId);
 
@@ -89,8 +73,11 @@ export const QuizEditor = ({
   const [importing, setImporting] = useState(false);
   const [importProblems, setImportProblems] = useState<ImportProblem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
 
   const [questions, setQuestions] = useState<QuestionDraft[]>([createDefaultQuestion()]);
+  /** Questions and options exactly as stored, to send only what changed */
+  const storedRows = useRef(new Map<string, Record<string, unknown>>());
   const [originalQuestionIds, setOriginalQuestionIds] = useState<string[]>([]);
   const [originalOptionIdsByQuestion, setOriginalOptionIdsByQuestion] = useState<Record<string, string[]>>({});
 
@@ -131,6 +118,12 @@ export const QuizEditor = ({
         setTitle(qObj?.title || '');
         setTitleAr(qObj?.title_ar || '');
 
+        storedRows.current = new Map();
+        for (const q of (qRows as any[]) || []) {
+          storedRows.current.set(q.id, q);
+          for (const o of q.quiz_options || []) storedRows.current.set(o.id, o);
+        }
+
         const loadedQuestions: QuestionDraft[] = ((qRows as any[]) || []).map((q) => {
           const sortedOpts = [...(q.quiz_options || [])]
             .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
@@ -142,6 +135,7 @@ export const QuizEditor = ({
             }));
           return {
             id: q.id,
+            uid: q.id,
             question: q.question || '',
             question_ar: q.question_ar || '',
             options: sortedOpts.length >= 2 ? sortedOpts : createDefaultQuestion().options,
@@ -233,92 +227,96 @@ export const QuizEditor = ({
     setQuestions((prev) => [...prev, createDefaultQuestion()]);
   };
 
-  const removeQuestion = (qi: number) => {
-    if (questions.length <= 1) return;
-    setQuestions((prev) => prev.filter((_, i) => i !== qi));
-  };
+  // Every action works from the previous state, so this object never changes while typing.
+  const actions = useMemo<QuestionActions>(() => {
+    const removeQuestion: QuestionActions['removeQuestion'] = (qi) => {
+      setQuestions((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== qi)));
+    };
 
-  const updateQuestion = (qi: number, field: 'question' | 'question_ar' | 'single', value: string) => {
-    setQuestions((prev) => {
-      const updated = [...prev];
-      const target = { ...updated[qi] };
-      if (field === 'single') {
-        target.question = value;
-        target.question_ar = value;
-      } else {
-        target[field] = value;
-      }
-      updated[qi] = target;
-      return updated;
-    });
-  };
-
-  const addOption = (qi: number) => {
-    setQuestions((prev) => {
-      const updated = [...prev];
-      const target = { ...updated[qi], options: [...updated[qi].options] };
-      target.options.push({ text: '', text_ar: '', is_correct: false });
-      updated[qi] = target;
-      return updated;
-    });
-  };
-
-  const removeOption = (qi: number, oi: number) => {
-    setQuestions((prev) => {
-      if (prev[qi].options.length <= 2) return prev;
-      const updated = [...prev];
-      const nextOpts = updated[qi].options.filter((_, i) => i !== oi);
-      // Ensure at least one option stays marked correct
-      if (!nextOpts.some((o) => o.is_correct) && nextOpts.length > 0) {
-        nextOpts[0] = { ...nextOpts[0], is_correct: true };
-      }
-      updated[qi] = { ...updated[qi], options: nextOpts };
-      return updated;
-    });
-  };
-
-  const updateOption = (qi: number, oi: number, field: 'text' | 'text_ar' | 'single' | 'is_correct', value: any) => {
-    setQuestions((prev) => {
-      const updated = [...prev];
-      const nextOpts = updated[qi].options.map((o) => ({ ...o }));
-      if (field === 'is_correct' && value === true) {
-        nextOpts.forEach((o, i) => {
-          o.is_correct = i === oi;
-        });
-      } else if (field === 'single') {
-        nextOpts[oi].text = value;
-        nextOpts[oi].text_ar = value;
-      } else {
-        (nextOpts[oi] as any)[field] = value;
-      }
-      updated[qi] = { ...updated[qi], options: nextOpts };
-      return updated;
-    });
-  };
-
-  // One-click helper: if a question accidentally had 2 options written into the Arabic & English fields of 1 row, split them into separate options!
-  const splitBilingualOptionsIntoSeparate = (qi: number) => {
-    setQuestions((prev) => {
-      const updated = [...prev];
-      const q = updated[qi];
-      const expanded: OptionDraft[] = [];
-      for (const opt of q.options) {
-        const arText = opt.text_ar.trim();
-        const enText = opt.text.trim();
-        if (arText && enText && arText !== enText) {
-          expanded.push({ id: opt.id, text: arText, text_ar: arText, is_correct: opt.is_correct });
-          expanded.push({ text: enText, text_ar: enText, is_correct: false });
+    const updateQuestion: QuestionActions['updateQuestion'] = (qi, field, value) => {
+      setQuestions((prev) => {
+        const updated = [...prev];
+        const target = { ...updated[qi] };
+        if (field === 'single') {
+          target.question = value;
+          target.question_ar = value;
         } else {
-          const single = arText || enText;
-          expanded.push({ id: opt.id, text: single, text_ar: single, is_correct: opt.is_correct });
+          target[field] = value;
         }
-      }
-      updated[qi] = { ...q, options: expanded.slice(0, 6) };
-      return updated;
-    });
-    setBilingualMode(false);
-    toast.success(isRTL ? 'تم فصل الخيارات بنجاح! راجع الإجابة الصحيحة ثم اضغط حفظ التعديلات.' : 'Options split! Verify the correct answer and save.');
-  };
+        updated[qi] = target;
+        return updated;
+      });
+    };
+
+    const addOption: QuestionActions['addOption'] = (qi) => {
+      setQuestions((prev) => {
+        const updated = [...prev];
+        const target = { ...updated[qi], options: [...updated[qi].options] };
+        target.options.push({ text: '', text_ar: '', is_correct: false });
+        updated[qi] = target;
+        return updated;
+      });
+    };
+
+    const removeOption: QuestionActions['removeOption'] = (qi, oi) => {
+      setQuestions((prev) => {
+        if (prev[qi].options.length <= 2) return prev;
+        const updated = [...prev];
+        const nextOpts = updated[qi].options.filter((_, i) => i !== oi);
+        // Ensure at least one option stays marked correct
+        if (!nextOpts.some((o) => o.is_correct) && nextOpts.length > 0) {
+          nextOpts[0] = { ...nextOpts[0], is_correct: true };
+        }
+        updated[qi] = { ...updated[qi], options: nextOpts };
+        return updated;
+      });
+    };
+
+    const updateOption: QuestionActions['updateOption'] = (qi, oi, field, value) => {
+      setQuestions((prev) => {
+        const updated = [...prev];
+        const nextOpts = updated[qi].options.map((o) => ({ ...o }));
+        if (field === 'is_correct' && value === true) {
+          nextOpts.forEach((o, i) => {
+            o.is_correct = i === oi;
+          });
+        } else if (field === 'single') {
+          nextOpts[oi].text = String(value);
+          nextOpts[oi].text_ar = String(value);
+        } else {
+          (nextOpts[oi] as any)[field] = value;
+        }
+        updated[qi] = { ...updated[qi], options: nextOpts };
+        return updated;
+      });
+    };
+
+    // One-click helper: if a question accidentally had 2 options written into the Arabic & English fields of 1 row, split them into separate options!
+    const splitBilingualOptionsIntoSeparate: QuestionActions['splitBilingualOptionsIntoSeparate'] = (qi) => {
+      setQuestions((prev) => {
+        const updated = [...prev];
+        const q = updated[qi];
+        const expanded: OptionDraft[] = [];
+        for (const opt of q.options) {
+          const arText = opt.text_ar.trim();
+          const enText = opt.text.trim();
+          if (arText && enText && arText !== enText) {
+            expanded.push({ id: opt.id, text: arText, text_ar: arText, is_correct: opt.is_correct });
+            expanded.push({ text: enText, text_ar: enText, is_correct: false });
+          } else {
+            const single = arText || enText;
+            expanded.push({ id: opt.id, text: single, text_ar: single, is_correct: opt.is_correct });
+          }
+        }
+        updated[qi] = { ...q, options: expanded.slice(0, 6) };
+        return updated;
+      });
+      setBilingualMode(false);
+      toast.success(isRTL ? 'تم فصل الخيارات بنجاح! راجع الإجابة الصحيحة ثم اضغط حفظ التعديلات.' : 'Options split! Verify the correct answer and save.');
+    };
+
+    return { removeQuestion, updateQuestion, addOption, removeOption, updateOption, splitBilingualOptionsIntoSeparate };
+  }, [isRTL]);
 
   const isBlank = (q: QuestionDraft) =>
     !q.question.trim() && !q.question_ar.trim() && q.options.every((o) => !o.text.trim() && !o.text_ar.trim());
@@ -327,8 +325,9 @@ export const QuizEditor = ({
     if (!file) return;
     setImporting(true);
     try {
-      const rows = await readQuizFile(file);
-      const { questions: imported, problems } = rowsToQuestions(rows);
+      const { rows, problems: fileProblems } = await readQuizFile(file);
+      const { questions: imported, problems: rowProblems } = rowsToQuestions(rows);
+      const problems = [...fileProblems, ...rowProblems];
       setImportProblems(problems);
       if (!imported.length) {
         toast.error(
@@ -338,7 +337,7 @@ export const QuizEditor = ({
         );
         return;
       }
-      setQuestions((prev) => [...prev.filter((q) => !isBlank(q)), ...imported]);
+      setQuestions((prev) => [...prev.filter((q) => !isBlank(q)), ...imported.map((q) => ({ ...q, uid: newUid() }))]);
       const base = file.name.replace(/\.[^.]+$/, '');
       if (!title.trim() && !titleAr.trim()) {
         setTitle(base);
@@ -408,32 +407,30 @@ export const QuizEditor = ({
           await supabase.from('quiz_questions' as any).delete().in('id', removedQuestionIds);
         }
 
-        // 3. Upsert (update existing / insert new) each question and its options cleanly
-        for (let qi = 0; qi < filled.length; qi++) {
-          const q = filled[qi];
+        // 3. Update what changed and insert what is new, several questions at a time.
+        // One request after another took minutes on a long exam and looked frozen.
+        const isUnchanged = (id: string, next: Record<string, unknown>) => {
+          const stored = storedRows.current.get(id);
+          return !!stored && Object.entries(next).every(([k, v]) => stored[k] === v);
+        };
+        await runPool(filled.map((q, qi) => async () => {
           const qEn = q.question.trim() || q.question_ar.trim();
           const qAr = q.question_ar.trim() || q.question.trim();
 
           let targetQuestionId = q.id;
+          const questionRow = { question: qEn, question_ar: qAr, sort_order: qi };
           if (targetQuestionId) {
-            const { error: uErr } = await supabase
-              .from('quiz_questions' as any)
-              .update({
-                question: qEn,
-                question_ar: qAr,
-                sort_order: qi,
-              })
-              .eq('id', targetQuestionId);
-            if (uErr) throw uErr;
+            if (!isUnchanged(targetQuestionId, questionRow)) {
+              const { error: uErr } = await supabase
+                .from('quiz_questions' as any)
+                .update(questionRow)
+                .eq('id', targetQuestionId);
+              if (uErr) throw uErr;
+            }
           } else {
             const { data: insertedQ, error: iErr } = await supabase
               .from('quiz_questions' as any)
-              .insert({
-                quiz_id: quizId,
-                question: qEn,
-                question_ar: qAr,
-                sort_order: qi,
-              })
+              .insert({ quiz_id: quizId, ...questionRow })
               .select('id')
               .single();
             if (iErr) throw iErr;
@@ -463,25 +460,15 @@ export const QuizEditor = ({
             const optEn = opt.text.trim() || opt.text_ar.trim();
             const optAr = opt.text_ar.trim() || opt.text.trim();
 
-            if (opt.id) {
+            const optionRow = { option_text: optEn, option_text_ar: optAr, is_correct: opt.is_correct, sort_order: oi };
+            if (!opt.id) {
+              newOptsToInsert.push({ question_id: targetQuestionId, ...optionRow });
+            } else if (!isUnchanged(opt.id, optionRow)) {
               const { error: uOptErr } = await supabase
                 .from('quiz_options' as any)
-                .update({
-                  option_text: optEn,
-                  option_text_ar: optAr,
-                  is_correct: opt.is_correct,
-                  sort_order: oi,
-                })
+                .update(optionRow)
                 .eq('id', opt.id);
               if (uOptErr) throw uOptErr;
-            } else {
-              newOptsToInsert.push({
-                question_id: targetQuestionId,
-                option_text: optEn,
-                option_text_ar: optAr,
-                is_correct: opt.is_correct,
-                sort_order: oi,
-              });
             }
           }
 
@@ -491,7 +478,7 @@ export const QuizEditor = ({
               .insert(newOptsToInsert);
             if (insOptErr) throw insOptErr;
           }
-        }
+        }));
 
         // Invalidate student & editor queries so updated options show up immediately!
         queryClient.invalidateQueries({ queryKey: ['quiz', quizId] });
@@ -586,7 +573,7 @@ export const QuizEditor = ({
             </span>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6" ref={fieldsRef}>
             {/* Entry Method Toggle: Manual vs Excel */}
             <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-muted">
               <Button
@@ -720,183 +707,20 @@ export const QuizEditor = ({
               </span>
             </div>
 
+            <MathPalette scope={fieldsRef} isRTL={isRTL} />
+
             <div className="space-y-4">
-              {questions.map((q, qi) => {
-                // Detect if a previously saved question has 2 distinct texts inside the same option row
-                const hasSplitCandidate =
-                  q.options.length <= 3 &&
-                  q.options.some(
-                    (o) => o.text.trim() && o.text_ar.trim() && o.text.trim() !== o.text_ar.trim()
-                  );
-
-                return (
-                  <div key={q.id || qi} className="border-2 rounded-2xl p-4 sm:p-5 space-y-4 bg-muted/25">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge className="bg-primary/15 text-primary hover:bg-primary/20 font-bold text-xs px-3 py-1">
-                        {t.questionNum} {qi + 1}
-                      </Badge>
-                      {questions.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="text-destructive h-8 w-8"
-                          onClick={() => removeQuestion(qi)}
-                          title={isRTL ? 'حذف السؤال' : 'Delete Question'}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      )}
-                    </div>
-
-                    {/* Question Text */}
-                    {bilingualMode ? (
-                      <div className="grid md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <Label className="text-xs">{t.questionAr}</Label>
-                          <Input
-                            value={q.question_ar}
-                            onChange={(e) => updateQuestion(qi, 'question_ar', e.target.value)}
-                            dir="rtl"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-xs">{t.questionEn}</Label>
-                          <Input
-                            value={q.question}
-                            onChange={(e) => updateQuestion(qi, 'question', e.target.value)}
-                            dir="ltr"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold">{t.question}</Label>
-                        <Input
-                          value={isRTL ? q.question_ar || q.question : q.question || q.question_ar}
-                          onChange={(e) => updateQuestion(qi, 'single', e.target.value)}
-                          placeholder={isRTL ? 'اكتب نص السؤال هنا...' : 'Enter the question here...'}
-                          className="h-11 text-base font-medium bg-background"
-                        />
-                      </div>
-                    )}
-
-                    {/* Helpful 1-click split helper if an older saved question put 2 options into Arabic+English boxes */}
-                    {hasSplitCandidate && (
-                      <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-amber-800 dark:text-amber-300 font-semibold">
-                          {isRTL
-                            ? 'يبدو أنك كتبت خيارات مختلفة في خانتي العربي والإنجليزي! اضغط لفصلها إلى خيارات مستقلة فوراً:'
-                            : 'Different values found in Arabic & English boxes for the same option. Split them into separate options?'}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => splitBilingualOptionsIntoSeparate(qi)}
-                          className="bg-amber-500 hover:bg-amber-600 text-white font-bold gap-1.5 h-8"
-                        >
-                          <Wand2 className="w-3.5 h-3.5" />
-                          {isRTL ? 'فصلها إلى 4 خيارات مستقلة' : 'Split into separate options'}
-                        </Button>
-                      </div>
-                    )}
-
-                    {/* Options (4 clear labeled rows by default!) */}
-                    <div className="space-y-2.5">
-                      <Label className="text-xs font-bold text-muted-foreground">
-                        {isRTL ? `الخيارات (${q.options.length}) — اختر الإجابة الصحيحة:` : `Options (${q.options.length}) — pick the correct one:`}
-                      </Label>
-
-                      {q.options.map((opt, oi) => (
-                        <div
-                          key={opt.id || oi}
-                          className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all ${
-                            opt.is_correct
-                              ? 'border-emerald-500/60 bg-emerald-500/10'
-                              : 'border-border bg-background'
-                          }`}
-                        >
-                          {/* Correct Answer Radio-style Button with Letter */}
-                          <button
-                            type="button"
-                            onClick={() => updateOption(qi, oi, 'is_correct', true)}
-                            title={opt.is_correct ? t.correct : t.markCorrect}
-                            className={`w-9 h-9 rounded-xl font-black text-sm flex items-center justify-center shrink-0 transition-all border ${
-                              opt.is_correct
-                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                                : 'bg-muted text-muted-foreground border-border hover:border-emerald-500 hover:text-emerald-600'
-                            }`}
-                          >
-                            {opt.is_correct ? <Check className="w-4 h-4 stroke-[3]" /> : letters[oi] || oi + 1}
-                          </button>
-
-                          {bilingualMode ? (
-                            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <Input
-                                className="h-9 text-sm"
-                                placeholder={`${t.optionAr} (${letters[oi] || oi + 1})`}
-                                value={opt.text_ar}
-                                onChange={(e) => updateOption(qi, oi, 'text_ar', e.target.value)}
-                                dir="rtl"
-                              />
-                              <Input
-                                className="h-9 text-sm"
-                                placeholder={`${t.optionEn} (${ENGLISH_LETTERS[oi] || oi + 1})`}
-                                value={opt.text}
-                                onChange={(e) => updateOption(qi, oi, 'text', e.target.value)}
-                                dir="ltr"
-                              />
-                            </div>
-                          ) : (
-                            <Input
-                              className="flex-1 h-10 text-sm sm:text-base border-0 bg-transparent focus-visible:ring-0 px-1"
-                              placeholder={
-                                isRTL
-                                  ? `اكتب الخيار ${letters[oi] || oi + 1}...`
-                                  : `Enter option ${letters[oi] || oi + 1}...`
-                              }
-                              value={isRTL ? opt.text_ar || opt.text : opt.text || opt.text_ar}
-                              onChange={(e) => updateOption(qi, oi, 'single', e.target.value)}
-                            />
-                          )}
-
-                          {opt.is_correct && (
-                            <Badge className="bg-emerald-600 text-white text-[10px] shrink-0 hidden sm:inline-flex">
-                              {t.correct}
-                            </Badge>
-                          )}
-
-                          {q.options.length > 2 && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-destructive shrink-0"
-                              onClick={() => removeOption(qi, oi)}
-                              title={isRTL ? 'حذف الخيار' : 'Remove option'}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-
-                      {q.options.length < 6 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => addOption(qi)}
-                          className="text-xs gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          {t.addOption}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {questions.map((q, qi) => (
+                <QuizQuestionCard
+                  key={q.id || q.uid}
+                  q={q}
+                  qi={qi}
+                  canRemove={questions.length > 1}
+                  bilingualMode={bilingualMode}
+                  isRTL={isRTL}
+                  actions={actions}
+                />
+              ))}
             </div>
 
             <Button type="button" variant="outline" onClick={addQuestion} className="w-full h-11 font-bold gap-2">
