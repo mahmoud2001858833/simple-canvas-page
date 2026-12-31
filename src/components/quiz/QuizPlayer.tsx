@@ -22,6 +22,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { MathText } from '@/components/math/MathText';
+import { visibleLength } from '@/lib/mathText';
 import { trackXapi } from '@/lib/xapi';
 import {
   recordExamReview,
@@ -514,7 +516,7 @@ export const QuizPlayer = ({
                     <div className="flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-base sm:text-lg leading-relaxed">
-                          {qi + 1}. {isRTL ? q.question_ar || q.question : q.question || q.question_ar}
+                          {qi + 1}. <MathText text={isRTL ? q.question_ar || q.question : q.question || q.question_ar} />
                         </span>
                         {q.sectionTitle && (
                           <Badge variant="secondary" className="text-[11px]">
@@ -527,7 +529,7 @@ export const QuizPlayer = ({
                         <p className="text-sm text-rose-600 dark:text-rose-400 font-medium">
                           {isRTL ? 'إجابتك:' : 'Your answer:'}{' '}
                           <span className="line-through">
-                            {isRTL ? selectedOpt.option_text_ar || selectedOpt.option_text : selectedOpt.option_text || selectedOpt.option_text_ar}
+                            <MathText text={isRTL ? selectedOpt.option_text_ar || selectedOpt.option_text : selectedOpt.option_text || selectedOpt.option_text_ar} />
                           </span>
                         </p>
                       )}
@@ -535,7 +537,7 @@ export const QuizPlayer = ({
                       {correctOpt && (
                         <p className="text-sm sm:text-base text-emerald-600 dark:text-emerald-400 font-bold">
                           {isRTL ? 'الإجابة الصحيحة:' : 'Correct answer:'}{' '}
-                          {isRTL ? correctOpt.option_text_ar || correctOpt.option_text : correctOpt.option_text || correctOpt.option_text_ar}
+                          <MathText text={isRTL ? correctOpt.option_text_ar || correctOpt.option_text : correctOpt.option_text || correctOpt.option_text_ar} />
                         </p>
                       )}
                     </div>
@@ -555,7 +557,7 @@ export const QuizPlayer = ({
   const isLast = currentIndex === questions.length - 1;
   // Use 2 columns for concise options (up to 4 options), or 1 wide column if options are very long
   const hasLongOption = sortedOptions.some(
-    (o) => ((isRTL ? o.option_text_ar || o.option_text : o.option_text || o.option_text_ar) || '').length > 90
+    (o) => visibleLength((isRTL ? o.option_text_ar || o.option_text : o.option_text || o.option_text_ar) || '') > 90
   );
 
   return (
@@ -625,9 +627,13 @@ export const QuizPlayer = ({
           </div>
 
           <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold leading-relaxed sm:leading-snug text-foreground pt-2">
-            {isRTL
-              ? currentQuestion.question_ar || currentQuestion.question
-              : currentQuestion.question || currentQuestion.question_ar}
+            <MathText
+              text={
+                isRTL
+                  ? currentQuestion.question_ar || currentQuestion.question
+                  : currentQuestion.question || currentQuestion.question_ar
+              }
+            />
           </h1>
         </div>
 
@@ -667,7 +673,7 @@ export const QuizPlayer = ({
                 </span>
 
                 <span className="flex-1 text-lg sm:text-xl md:text-2xl font-bold leading-snug text-foreground">
-                  {optionLabel}
+                  <MathText text={optionLabel} />
                 </span>
               </button>
             );

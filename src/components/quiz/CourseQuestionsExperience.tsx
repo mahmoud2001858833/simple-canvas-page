@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { QuizPlayer } from './QuizPlayer';
+import { MathText } from '@/components/math/MathText';
 import { MistakesFlashcards } from './MistakesFlashcards';
 import {
   getCourseMistakes,
@@ -740,16 +741,20 @@ export const CourseQuestionsExperience = ({
                                 </Badge>
                               </div>
                               <p className="font-bold text-base leading-relaxed">
-                                {isRTL ? m.question_ar || m.question : m.question || m.question_ar}
+                                <MathText text={isRTL ? m.question_ar || m.question : m.question || m.question_ar} />
                               </p>
                               {correctOpt && (
                                 <p className="text-sm text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1.5">
                                   <Check className="w-4 h-4 shrink-0" />
                                   <span>
                                     {isRTL ? 'الإجابة الصحيحة:' : 'Correct:'}{' '}
-                                    {isRTL
-                                      ? correctOpt.option_text_ar || correctOpt.option_text
-                                      : correctOpt.option_text || correctOpt.option_text_ar}
+                                    <MathText
+                                      text={
+                                        isRTL
+                                          ? correctOpt.option_text_ar || correctOpt.option_text
+                                          : correctOpt.option_text || correctOpt.option_text_ar
+                                      }
+                                    />
                                   </span>
                                 </p>
                               )}
